@@ -10,7 +10,7 @@ export const buttonVariants = cva(
   {
     variants: {
       variant: {
-        primary: 'bg-[#FF0033] text-white hover:bg-[#D9002B] shadow-xs',
+        primary: 'bg-[var(--accent)] text-white hover:bg-[var(--accent-hover)] shadow-xs',
         secondary:
           'bg-[var(--bg-chip)] text-[var(--text-primary)] hover:bg-[var(--bg-chip-hover)] border border-[var(--border-default)]',
         solid:

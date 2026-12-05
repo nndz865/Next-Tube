@@ -143,7 +143,7 @@ export const VideoCard: React.FC<VideoCardProps> = ({ video }) => {
         </button>
 
         {isLive ? (
-          <div className="absolute top-2 left-2 px-2 py-0.5 bg-[#FF0033] text-white text-[10px] font-bold uppercase rounded-md tracking-wider flex items-center gap-1 pointer-events-none">
+          <div className="absolute top-2 left-2 px-2 py-0.5 bg-[var(--accent)] text-white text-[10px] font-bold uppercase rounded-md tracking-wider flex items-center gap-1 pointer-events-none">
             <span className="w-1.5 h-1.5 rounded-full bg-white animate-ping" />
             <span>LIVE</span>
           </div>
@@ -171,7 +171,7 @@ export const VideoCard: React.FC<VideoCardProps> = ({ video }) => {
             aria-label={isWatchLater ? 'Remove from Watch Later' : 'Save to Watch Later'}
             title={isWatchLater ? 'Remove from Watch Later' : 'Watch Later'}
             className={`p-1.5 rounded-lg backdrop-blur-sm transition-colors cursor-pointer ${
-              isWatchLater ? 'bg-[#FF0033] text-white' : 'bg-black/75 hover:bg-black text-white'
+              isWatchLater ? 'bg-[var(--accent)] text-white' : 'bg-black/75 hover:bg-black text-white'
             }`}
           >
             <Clock className="w-3.5 h-3.5" />
@@ -233,7 +233,7 @@ export const VideoCard: React.FC<VideoCardProps> = ({ video }) => {
               {hasViews && <span>{formatCompactViews(video.views)} views</span>}
               {hasViews && (hasDate || isLive) && <span aria-hidden="true">&bull;</span>}
               {(isLive || hasDate) && (
-                <span className={isLive ? 'text-[#FF0033] font-medium' : ''}>
+                <span className={isLive ? 'text-[var(--accent)] font-medium' : ''}>
                   {isLive ? liveElapsedText || 'Live' : video.uploadedAt}
                 </span>
               )}

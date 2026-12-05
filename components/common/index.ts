@@ -8,6 +8,7 @@ export * from './DropdownMenu';
 export * from './SearchInput';
 export * from './ChannelAvatar';
 export * from './CategoryChip';
+export * from './Surface';
 export * from './Skeleton';
 export * from './Toast';
 export * from './EmptyState';

@@ -22,6 +22,7 @@ import {
   Dialog,
   EmptyState,
   SearchInput,
+  Surface,
   useToast,
 } from '@/components/common';
 import { VideoCard } from '@/components/Feed/VideoCard';
@@ -293,9 +294,9 @@ export const LibraryView: React.FC = () => {
               )}
             </div>
             {historyVideos.length === 0 ? (
-              <div className="p-6 rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-default)] text-center text-xs text-[var(--text-secondary)]">
+              <Surface muted className="p-6 text-center text-xs text-[var(--text-secondary)]">
                 Videos you watch will appear here automatically.
-              </div>
+              </Surface>
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                 {historyVideos.slice(0, 4).map((video) => (
@@ -319,9 +320,9 @@ export const LibraryView: React.FC = () => {
               )}
             </div>
             {watchLaterVideos.length === 0 ? (
-              <div className="p-6 rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-default)] text-center text-xs text-[var(--text-secondary)]">
+              <Surface muted className="p-6 text-center text-xs text-[var(--text-secondary)]">
                 Save videos to Watch Later from any card or watch page.
-              </div>
+              </Surface>
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                 {watchLaterVideos.slice(0, 4).map((video) => (
@@ -345,9 +346,9 @@ export const LibraryView: React.FC = () => {
               )}
             </div>
             {playlists.length === 0 ? (
-              <div className="p-6 rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-default)] text-center text-xs text-[var(--text-secondary)]">
+              <Surface muted className="p-6 text-center text-xs text-[var(--text-secondary)]">
                 No playlists created yet. Click &ldquo;New Playlist&rdquo; to organize videos.
-              </div>
+              </Surface>
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                 {playlists.slice(0, 4).map((pl) => (
@@ -358,7 +359,7 @@ export const LibraryView: React.FC = () => {
                       setSelectedPlaylistId(pl.id);
                       setCurrentView('playlists');
                     }}
-                    className="text-left p-4 rounded-2xl bg-[var(--bg-secondary)] hover:bg-[var(--bg-hover)] border border-[var(--border-default)] transition-colors cursor-pointer"
+                    className="text-left p-4 rounded-[var(--radius-card)] bg-[var(--bg-secondary)] hover:bg-[var(--bg-hover)] border border-[var(--border-default)] transition-colors cursor-pointer"
                   >
                     <div className="flex items-center justify-between gap-2 mb-1">
                       <ListVideo className="w-5 h-5 text-[#FF0033]" />
@@ -451,7 +452,7 @@ export const LibraryView: React.FC = () => {
         <div>
           {selectedPlaylist ? (
             <div className="space-y-5">
-              <div className="flex flex-wrap items-center justify-between gap-3 p-4 rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-default)]">
+              <Surface muted className="flex flex-wrap items-center justify-between gap-3 p-4">
                 <div className="flex items-center gap-3 min-w-0">
                   <Button variant="ghost" size="sm" onClick={() => setSelectedPlaylistId(null)}>
                     <ArrowLeft className="w-4 h-4" />
@@ -499,7 +500,7 @@ export const LibraryView: React.FC = () => {
                     <span>Delete</span>
                   </Button>
                 </div>
-              </div>
+              </Surface>
 
               {selectedPlaylistVideos.length === 0 ? (
                 <EmptyState
@@ -539,7 +540,7 @@ export const LibraryView: React.FC = () => {
                 return (
                   <div
                     key={pl.id}
-                    className="rounded-2xl overflow-hidden bg-[var(--bg-secondary)] border border-[var(--border-default)] flex flex-col"
+                    className="rounded-[var(--radius-card)] overflow-hidden bg-[var(--bg-secondary)] border border-[var(--border-default)] flex flex-col"
                   >
                     <button
                       type="button"
