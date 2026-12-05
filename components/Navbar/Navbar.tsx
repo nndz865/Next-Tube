@@ -7,33 +7,29 @@ import {
   Mic,
   Video as VideoPlus,
   Bell,
-  Grid,
   Moon,
   Sun,
+  Monitor,
   Settings,
   X,
-  PlaySquare,
-  Sparkles,
-  ExternalLink,
-  Radio,
-  CheckCircle2,
-  Tv,
-  Music,
-  Compass,
   ArrowLeft,
   Clock,
   Trash2,
   Check,
-  Flame,
-  Smartphone,
+  User as UserIcon,
+  FolderHeart,
+  LogOut,
+  Shield,
 } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
 import { NextTubeLogo } from './NextTubeLogo';
 import { SmoothThumbnail } from '@/components/Feed/SmoothThumbnail';
+import { ChannelAvatar, IconButton } from '@/components/common';
 
 export const Navbar: React.FC = () => {
   const {
     toggleSidebar,
+    isSidebarOpen,
     searchQuery,
     setSearchQuery,
     searchHistory,
@@ -42,13 +38,12 @@ export const Navbar: React.FC = () => {
     clearSearchHistory,
     setSelectedCategory,
     setCurrentView,
-    activeVideo,
     setActiveVideo,
     setIsVoiceModalOpen,
     setIsUploadModalOpen,
     user,
-    signOut,
     setIsLoginModalOpen,
+    themeMode,
     isDarkMode,
     toggleDarkMode,
     isMobileSearchOpen,
@@ -59,34 +54,40 @@ export const Navbar: React.FC = () => {
     markNotificationAsRead,
     removeNotification,
     clearAllNotifications,
-    subscribedChannelIds,
     playVideoById,
+    openSettingsSection,
+    signOut,
   } = useApp();
 
   const [searchInput, setSearchInput] = useState(searchQuery);
   const [isSearchFocused, setIsSearchFocused] = useState(false);
-  const [isAppsMenuOpen, setIsAppsMenuOpen] = useState(false);
+  const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false);
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
   const [liveSuggestions, setLiveSuggestions] = useState<string[]>([]);
 
   const searchContainerRef = useRef<HTMLDivElement>(null);
-  const appsMenuRef = useRef<HTMLDivElement>(null);
+  const profileMenuRef = useRef<HTMLDivElement>(null);
   const notificationsRef = useRef<HTMLDivElement>(null);
   const mobileInputRef = useRef<HTMLInputElement>(null);
+
+  // Sync search input when external query changes (e.g. voice search or category click)
+  useEffect(() => {
+    setSearchInput(searchQuery);
+  }, [searchQuery]);
 
   // Fetch live YouTube suggestions as user types
   useEffect(() => {
     const trimmed = searchInput.trim();
     if (!trimmed) {
-      const resetTimer = setTimeout(() => setLiveSuggestions([]), 0);
-      return () => clearTimeout(resetTimer);
+      setLiveSuggestions([]);
+      return;
     }
 
     const timer = setTimeout(() => {
       fetch(`/api/youtube/suggest?q=${encodeURIComponent(trimmed)}`)
-        .then((res) => res.json())
+        .then((res) => (res.ok ? res.json() : null))
         .then((data) => {
-          if (Array.isArray(data.suggestions)) {
+          if (data && Array.isArray(data.suggestions)) {
             setLiveSuggestions(data.suggestions);
           }
         })
@@ -96,26 +97,17 @@ export const Navbar: React.FC = () => {
     return () => clearTimeout(timer);
   }, [searchInput]);
 
-  // Clear search input if query was reset to empty
-  useEffect(() => {
-    if (!searchQuery) {
-      const timer = setTimeout(() => setSearchInput(''), 0);
-      return () => clearTimeout(timer);
-    }
-  }, [searchQuery]);
-
-  // Focus mobile input when mobile search is opened
   useEffect(() => {
     if (isMobileSearchOpen && mobileInputRef.current) {
       mobileInputRef.current.focus();
     }
   }, [isMobileSearchOpen]);
 
-  // Click outside listener
+  // Click outside & Escape key listener
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent | TouchEvent) => {
-      if (appsMenuRef.current && !appsMenuRef.current.contains(e.target as Node)) {
-        setIsAppsMenuOpen(false);
+      if (profileMenuRef.current && !profileMenuRef.current.contains(e.target as Node)) {
+        setIsProfileMenuOpen(false);
       }
       if (notificationsRef.current && !notificationsRef.current.contains(e.target as Node)) {
         setIsNotificationsOpen(false);
@@ -124,13 +116,23 @@ export const Navbar: React.FC = () => {
         setIsSearchFocused(false);
       }
     };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setIsProfileMenuOpen(false);
+        setIsNotificationsOpen(false);
+        setIsSearchFocused(false);
+        setIsMobileSearchOpen(false);
+      }
+    };
     document.addEventListener('mousedown', handleClickOutside);
     document.addEventListener('touchstart', handleClickOutside);
+    window.addEventListener('keydown', handleKeyDown);
     return () => {
       document.removeEventListener('mousedown', handleClickOutside);
       document.removeEventListener('touchstart', handleClickOutside);
+      window.removeEventListener('keydown', handleKeyDown);
     };
-  }, []);
+  }, [setIsMobileSearchOpen]);
 
   const executeSearch = (query: string) => {
     const trimmed = query.trim();
@@ -155,50 +157,50 @@ export const Navbar: React.FC = () => {
 
   const handleGoHome = () => {
     setCurrentView('home');
+    setActiveVideo(null);
     setSearchQuery('');
     setSearchInput('');
     setSelectedCategory('All');
   };
 
-  // Determine list items to show:
-  // If searchInput has text, show live suggestions from YouTube.
-  // When searchInput is empty, show user's authentic search history only.
-  const displayedItems = searchInput.trim().length > 0
-    ? liveSuggestions
-    : searchHistory;
+  const displayedItems = searchInput.trim().length > 0 ? liveSuggestions : searchHistory;
 
   return (
-    <header className="sticky top-0 z-40 w-full h-14 bg-white/95 dark:bg-[#0f0f0f]/95 backdrop-blur-md border-b border-gray-200 dark:border-[#272727] px-2 sm:px-4 flex items-center justify-between transition-colors">
-      {/* MOBILE SEARCH OVERLAY (Full-width on small screens, exactly matching user screenshot design) */}
-      {isMobileSearchOpen ? (
-        <div className="md:hidden absolute inset-0 z-50 bg-[#0f0f0f] text-white flex flex-col h-screen animate-in fade-in duration-150 shadow-md">
-          <div className="flex items-center px-3 gap-2 h-14 border-b border-[#222]">
-            <button
+    <header className="sticky top-0 z-40 w-full h-14 bg-[var(--bg-main)]/95 backdrop-blur-md border-b border-[var(--border-default)] px-2 sm:px-4 flex items-center justify-between gap-2">
+      {/* MOBILE SEARCH OVERLAY */}
+      {isMobileSearchOpen && (
+        <div
+          role="dialog"
+          aria-label="Mobile search"
+          className="md:hidden fixed inset-0 z-50 bg-[var(--bg-main)] text-[var(--text-primary)] flex flex-col h-[100dvh]"
+        >
+          <div className="flex items-center px-2 gap-1.5 h-14 border-b border-[var(--border-default)] shrink-0">
+            <IconButton
               id="mobile-search-back-btn"
+              label="Close search"
               onClick={() => setIsMobileSearchOpen(false)}
-              aria-label="Back"
-              className="p-2 rounded-full hover:bg-[#222] text-white shrink-0 cursor-pointer"
             >
               <ArrowLeft className="w-5 h-5" />
-            </button>
+            </IconButton>
 
-            <form onSubmit={handleSearchSubmit} className="flex-1 flex items-center">
-              <div className="flex items-center flex-1 h-10 px-3 bg-[#1e1e1e] rounded-full border border-[#333]">
+            <form onSubmit={handleSearchSubmit} className="flex-1 flex items-center min-w-0">
+              <div className="flex items-center flex-1 h-10 px-3 bg-[var(--bg-secondary)] rounded-full border border-[var(--border-default)] focus-within:border-[var(--focus-ring)] min-w-0">
                 <input
                   ref={mobileInputRef}
                   id="navbar-mobile-search-input"
                   type="text"
-                  placeholder="Search any YouTube video..."
+                  placeholder="Search videos or paste YouTube URL..."
                   value={searchInput}
                   onChange={(e) => setSearchInput(e.target.value)}
-                  className="w-full bg-transparent text-sm text-white placeholder-gray-400 focus:outline-none"
+                  className="w-full bg-transparent text-sm text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-none min-w-0"
                 />
                 {searchInput && (
                   <button
                     type="button"
                     id="navbar-clear-mobile-search-btn"
                     onClick={handleClearSearch}
-                    className="p-1 text-gray-400 hover:text-white cursor-pointer"
+                    aria-label="Clear search"
+                    className="p-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer shrink-0"
                   >
                     <X className="w-4 h-4" />
                   </button>
@@ -206,28 +208,27 @@ export const Navbar: React.FC = () => {
               </div>
             </form>
 
-            <button
+            <IconButton
               id="navbar-mobile-voice-search-btn"
+              label="Search with voice"
+              variant="filled"
               onClick={() => {
                 setIsMobileSearchOpen(false);
                 setIsVoiceModalOpen(true);
               }}
-              aria-label="Search with voice"
-              className="p-2.5 rounded-full bg-[#1e1e1e] text-white hover:bg-[#2a2a2a] shrink-0 cursor-pointer"
             >
               <Mic className="w-4 h-4" />
-            </button>
+            </IconButton>
           </div>
 
-          {/* Search History / Live Suggestions List */}
           <div className="flex-1 overflow-y-auto py-1">
             {searchInput.trim().length === 0 && searchHistory.length > 0 && (
-              <div className="px-4 py-2 flex items-center justify-between text-xs text-gray-400">
-                <span className="font-medium">Recent Searches</span>
+              <div className="px-4 py-2 flex items-center justify-between text-xs text-[var(--text-secondary)]">
+                <span className="font-semibold">Recent Searches</span>
                 <button
                   type="button"
                   onClick={clearSearchHistory}
-                  className="text-xs text-red-400 hover:text-red-300 font-semibold cursor-pointer"
+                  className="text-xs text-[#FF0033] hover:underline font-semibold cursor-pointer"
                 >
                   Clear All
                 </button>
@@ -235,10 +236,10 @@ export const Navbar: React.FC = () => {
             )}
 
             {searchInput.trim().length === 0 && searchHistory.length === 0 && (
-              <div className="py-16 px-4 text-center text-gray-500">
-                <Search className="w-10 h-10 mx-auto mb-3 text-gray-600 opacity-60" />
-                <p className="text-sm font-medium text-gray-400">No recent searches</p>
-                <p className="text-xs text-gray-500 mt-1">Search history will appear here once you search</p>
+              <div className="py-16 px-4 text-center text-[var(--text-secondary)]">
+                <Search className="w-10 h-10 mx-auto mb-3 opacity-40" />
+                <p className="text-sm font-medium text-[var(--text-primary)]">No recent searches</p>
+                <p className="text-xs mt-1">Your local search history will appear here</p>
               </div>
             )}
 
@@ -247,7 +248,7 @@ export const Navbar: React.FC = () => {
               return (
                 <div
                   key={`mob-sug-${idx}`}
-                  className="w-full px-4 py-3 flex items-center justify-between hover:bg-[#1f1f1f] text-sm text-gray-200 transition-colors border-b border-[#181818]"
+                  className="w-full px-4 py-3 flex items-center justify-between hover:bg-[var(--bg-hover)] text-sm border-b border-[var(--border-subtle)]"
                 >
                   <button
                     type="button"
@@ -255,14 +256,14 @@ export const Navbar: React.FC = () => {
                       setSearchInput(item);
                       executeSearch(item);
                     }}
-                    className="flex-1 flex items-center gap-4 text-left truncate cursor-pointer"
+                    className="flex-1 flex items-center gap-3.5 text-left truncate cursor-pointer min-w-0"
                   >
                     {isHistoryItem ? (
-                      <Clock className="w-4 h-4 text-gray-400 shrink-0" />
+                      <Clock className="w-4 h-4 text-[var(--text-secondary)] shrink-0" />
                     ) : (
-                      <Search className="w-4 h-4 text-gray-400 shrink-0" />
+                      <Search className="w-4 h-4 text-[var(--text-secondary)] shrink-0" />
                     )}
-                    <span className="truncate text-white font-normal">{item}</span>
+                    <span className="truncate font-normal">{item}</span>
                   </button>
 
                   {isHistoryItem && (
@@ -272,8 +273,8 @@ export const Navbar: React.FC = () => {
                         e.stopPropagation();
                         removeSearchHistory(item);
                       }}
-                      title="Remove from history"
-                      className="p-1 text-gray-500 hover:text-gray-300 cursor-pointer"
+                      aria-label={`Remove ${item} from history`}
+                      className="p-1.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
                     >
                       <X className="w-3.5 h-3.5" />
                     </button>
@@ -283,60 +284,61 @@ export const Navbar: React.FC = () => {
             })}
           </div>
         </div>
-      ) : null}
+      )}
 
-      {/* LEFT: Menu button & NextTube Logo */}
-      <div className="flex items-center gap-2 sm:gap-3">
-        <button
+      {/* LEFT: Sidebar Toggle & Logo */}
+      <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+        <IconButton
           id="navbar-sidebar-toggle-btn"
+          label="Toggle Navigation Menu"
+          aria-expanded={isSidebarOpen}
           onClick={toggleSidebar}
-          aria-label="Toggle Navigation Menu"
-          className="p-2.5 rounded-full hover:bg-gray-100 dark:hover:bg-[#272727] text-gray-700 dark:text-gray-200 transition-colors touch-manipulation cursor-pointer"
         >
           <Menu className="w-5 h-5" />
-        </button>
+        </IconButton>
 
         <button
           id="navbar-logo-btn"
+          type="button"
           onClick={handleGoHome}
-          className="flex items-center group select-none touch-manipulation focus:outline-hidden cursor-pointer"
+          className="flex items-center select-none cursor-pointer rounded-lg py-1 pr-1"
           aria-label="NextTube Home"
         >
           <NextTubeLogo size="md" />
         </button>
       </div>
 
-      {/* MIDDLE: Search Bar & Voice Search (Desktop/Tablet) */}
+      {/* CENTER: Search Bar & Voice Search (Desktop/Tablet) */}
       <div
         ref={searchContainerRef}
-        className="relative max-w-2xl w-full mx-4 hidden md:flex items-center justify-center"
+        className="relative max-w-xl w-full mx-2 hidden md:flex items-center justify-center"
       >
-        <form onSubmit={handleSearchSubmit} className="flex items-center w-full max-w-xl">
+        <form onSubmit={handleSearchSubmit} className="flex items-center w-full" role="search">
           <div
-            className={`flex items-center flex-1 h-10 px-3 bg-gray-50 dark:bg-[#121212] border ${
-              isSearchFocused
-                ? 'border-blue-600 dark:border-blue-500 shadow-inner'
-                : 'border-gray-300 dark:border-[#303030]'
-            } rounded-l-full transition-all`}
+            className={`flex items-center flex-1 h-10 px-3.5 bg-[var(--bg-secondary)] border ${
+              isSearchFocused ? 'border-[var(--focus-ring)]' : 'border-[var(--border-default)]'
+            } rounded-l-full transition-colors min-w-0`}
           >
             {isSearchFocused && (
-              <Search className="w-4 h-4 text-gray-400 mr-2 shrink-0 animate-in fade-in" />
+              <Search className="w-4 h-4 text-[var(--text-secondary)] mr-2.5 shrink-0" aria-hidden="true" />
             )}
             <input
               id="navbar-search-input"
               type="text"
-              placeholder="Search videos, tutorials, channels..."
+              aria-label="Search videos"
+              placeholder="Search videos, channels, or YouTube URLs..."
               value={searchInput}
               onFocus={() => setIsSearchFocused(true)}
               onChange={(e) => setSearchInput(e.target.value)}
-              className="w-full bg-transparent text-sm text-gray-900 dark:text-gray-100 placeholder-gray-500 dark:placeholder-gray-400 focus:outline-none"
+              className="w-full bg-transparent text-sm text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-none min-w-0"
             />
             {searchInput && (
               <button
                 type="button"
                 id="navbar-clear-search-btn"
                 onClick={handleClearSearch}
-                className="p-1 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 cursor-pointer"
+                aria-label="Clear search"
+                className="p-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)] rounded-full hover:bg-[var(--bg-hover)] cursor-pointer shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -347,30 +349,28 @@ export const Navbar: React.FC = () => {
             type="submit"
             id="navbar-search-submit-btn"
             aria-label="Search"
-            className="h-10 px-6 bg-gray-100 dark:bg-[#222222] border border-l-0 border-gray-300 dark:border-[#303030] rounded-r-full hover:bg-gray-200 dark:hover:bg-[#2c2c2c] text-gray-600 dark:text-gray-300 transition-colors flex items-center justify-center cursor-pointer"
+            className="h-10 px-5 bg-[var(--bg-chip)] hover:bg-[var(--bg-chip-hover)] border border-l-0 border-[var(--border-default)] rounded-r-full text-[var(--text-primary)] transition-colors flex items-center justify-center cursor-pointer shrink-0"
           >
             <Search className="w-4 h-4" />
           </button>
         </form>
 
-        {/* Voice Search Button */}
-        <button
+        <IconButton
           id="navbar-voice-search-btn"
+          label="Search with voice"
+          variant="filled"
+          className="ml-2"
           onClick={() => setIsVoiceModalOpen(true)}
-          aria-label="Search with voice"
-          className="ml-2.5 p-2.5 rounded-full bg-gray-100 hover:bg-gray-200 dark:bg-[#222222] dark:hover:bg-[#2c2c2c] text-gray-700 dark:text-gray-200 transition-colors shrink-0 cursor-pointer"
         >
           <Mic className="w-4 h-4" />
-        </button>
+        </IconButton>
 
-        {/* Search Recommendations / History Dropdown */}
+        {/* Suggestions / Recent Searches Dropdown */}
         {isSearchFocused && displayedItems.length > 0 && (
-          <div className="absolute top-12 left-0 right-14 bg-white dark:bg-[#212121] rounded-2xl shadow-xl border border-gray-200 dark:border-[#383838] py-2 z-50 animate-in fade-in zoom-in-95 duration-100">
+          <div className="absolute top-12 left-0 right-12 bg-[var(--bg-elevated)] rounded-2xl shadow-xl border border-[var(--border-default)] py-2 z-50">
             <div className="px-4 py-1.5 flex items-center justify-between">
-              <span className="text-[11px] font-semibold text-gray-400 dark:text-gray-500 uppercase tracking-wider">
-                {searchInput.trim().length > 0
-                  ? 'YouTube Suggestions'
-                  : 'Recent Searches'}
+              <span className="text-[11px] font-semibold text-[var(--text-secondary)] uppercase tracking-wider">
+                {searchInput.trim().length > 0 ? 'Suggestions' : 'Recent Searches'}
               </span>
               {searchInput.trim().length === 0 && searchHistory.length > 0 && (
                 <button
@@ -379,7 +379,7 @@ export const Navbar: React.FC = () => {
                     e.preventDefault();
                     clearSearchHistory();
                   }}
-                  className="text-[11px] text-red-500 hover:text-red-600 font-medium cursor-pointer"
+                  className="text-[11px] text-[#FF0033] hover:underline font-semibold cursor-pointer"
                 >
                   Clear History
                 </button>
@@ -391,7 +391,7 @@ export const Navbar: React.FC = () => {
               return (
                 <div
                   key={`desk-sug-${idx}`}
-                  className="w-full px-4 py-2 hover:bg-gray-100 dark:hover:bg-[#303030] flex items-center justify-between text-sm text-gray-800 dark:text-gray-200 transition-colors group"
+                  className="w-full px-4 py-2 hover:bg-[var(--bg-hover)] flex items-center justify-between text-sm text-[var(--text-primary)] group"
                 >
                   <button
                     id={`search-rec-${item.replace(/\s+/g, '-').toLowerCase()}`}
@@ -401,12 +401,12 @@ export const Navbar: React.FC = () => {
                       setSearchInput(item);
                       executeSearch(item);
                     }}
-                    className="flex-1 flex items-center gap-3 text-left truncate cursor-pointer"
+                    className="flex-1 flex items-center gap-3 text-left truncate cursor-pointer min-w-0"
                   >
                     {isHistoryItem ? (
-                      <Clock className="w-3.5 h-3.5 text-gray-400 shrink-0" />
+                      <Clock className="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" />
                     ) : (
-                      <Search className="w-3.5 h-3.5 text-gray-400 shrink-0" />
+                      <Search className="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" />
                     )}
                     <span className="truncate">{item}</span>
                   </button>
@@ -419,8 +419,8 @@ export const Navbar: React.FC = () => {
                         e.stopPropagation();
                         removeSearchHistory(item);
                       }}
-                      title="Remove from history"
-                      className="p-1 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
+                      aria-label={`Remove ${item} from history`}
+                      className="p-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)] opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity cursor-pointer"
                     >
                       <X className="w-3.5 h-3.5" />
                     </button>
@@ -432,125 +432,73 @@ export const Navbar: React.FC = () => {
         )}
       </div>
 
-      {/* RIGHT: Action Icons & User Profile */}
-      <div className="flex items-center gap-1 sm:gap-2">
-        {/* Mobile Search Toggle */}
-        <button
+      {/* RIGHT: Actions, Notifications, Theme, Local Profile */}
+      <div className="flex items-center gap-0.5 sm:gap-1.5 shrink-0">
+        <IconButton
           id="navbar-mobile-search-toggle"
+          label="Open Search"
+          className="md:hidden"
           onClick={() => setIsMobileSearchOpen(true)}
-          aria-label="Open Search"
-          className="md:hidden p-2.5 rounded-full hover:bg-gray-100 dark:hover:bg-[#272727] text-gray-700 dark:text-gray-200 touch-manipulation cursor-pointer"
         >
           <Search className="w-5 h-5" />
-        </button>
+        </IconButton>
 
-        {/* Create / Upload Video (Desktop) */}
-        <button
+        <IconButton
           id="navbar-create-video-btn"
-          onClick={() => {
-            if (!user) {
-              setIsLoginModalOpen(true);
-            } else {
-              setIsUploadModalOpen(true);
-            }
-          }}
-          title="Create or Upload Video"
-          className="hidden sm:flex p-2.5 rounded-full hover:bg-gray-100 dark:hover:bg-[#272727] text-gray-700 dark:text-gray-200 transition-colors relative items-center cursor-pointer"
+          label="Add local video entry"
+          title="Add YouTube video to feed"
+          className="hidden sm:inline-flex"
+          onClick={() => setIsUploadModalOpen(true)}
         >
           <VideoPlus className="w-5 h-5" />
-        </button>
+        </IconButton>
 
-        {/* NextTube Apps Grid Menu (Desktop) */}
-        <div ref={appsMenuRef} className="relative hidden lg:block">
-          <button
-            id="navbar-apps-menu-btn"
-            onClick={() => setIsAppsMenuOpen(!isAppsMenuOpen)}
-            title="NextTube Apps"
-            className="p-2.5 rounded-full hover:bg-gray-100 dark:hover:bg-[#272727] text-gray-700 dark:text-gray-200 transition-colors cursor-pointer"
-          >
-            <Grid className="w-5 h-5" />
-          </button>
-
-          {isAppsMenuOpen && (
-            <div className="absolute right-0 mt-2 w-64 bg-white dark:bg-[#212121] rounded-2xl shadow-xl border border-gray-200 dark:border-[#383838] py-2 z-50 animate-in fade-in zoom-in-95 duration-150">
-              <div className="px-4 py-2 border-b border-gray-100 dark:border-[#2d2d2d]">
-                <p className="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase">NextTube Services</p>
-              </div>
-              <div className="py-1">
-                {[
-                  { name: 'NextTube Studio', icon: PlaySquare, color: 'text-red-600' },
-                  { name: 'NextTube Music', icon: Music, color: 'text-red-500' },
-                  { name: 'NextTube TV', icon: Tv, color: 'text-red-600' },
-                  { name: 'NextTube AI Copilot', icon: Sparkles, color: 'text-purple-500' },
-                ].map((item) => (
-                  <button
-                    key={item.name}
-                    id={`app-item-${item.name.replace(/\s+/g, '-').toLowerCase()}`}
-                    onClick={() => setIsAppsMenuOpen(false)}
-                    className="w-full px-4 py-2.5 flex items-center gap-3 text-sm text-gray-800 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-[#303030] transition-colors cursor-pointer"
-                  >
-                    <item.icon className={`w-4 h-4 ${item.color}`} />
-                    <span>{item.name}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* Notifications Bell */}
+        {/* Subscription Notifications */}
         <div ref={notificationsRef} className="relative">
-          <button
+          <IconButton
             id="navbar-notifications-btn"
-            onClick={() => {
-              setIsNotificationsOpen(!isNotificationsOpen);
-            }}
-            title="Notifikasi Channel Disubscribe"
-            className="p-2.5 rounded-full hover:bg-gray-100 dark:hover:bg-[#272727] text-gray-700 dark:text-gray-200 transition-colors relative touch-manipulation cursor-pointer"
+            label="Subscription notifications"
+            aria-expanded={isNotificationsOpen}
+            onClick={() => setIsNotificationsOpen((prev) => !prev)}
+            className="relative"
           >
             <Bell className="w-5 h-5" />
             {unreadNotificationCount > 0 && (
-              <span className="absolute top-1 right-1 min-w-[18px] h-[18px] px-1 bg-red-600 text-white text-[10px] font-bold rounded-full flex items-center justify-center shadow-md animate-pulse">
+              <span className="absolute top-1.5 right-1.5 min-w-[16px] h-4 px-1 bg-[#FF0033] text-white text-[10px] font-bold rounded-full flex items-center justify-center leading-none">
                 {unreadNotificationCount > 9 ? '9+' : unreadNotificationCount}
               </span>
             )}
-          </button>
+          </IconButton>
 
           {isNotificationsOpen && (
-            <div className="fixed inset-x-2.5 sm:inset-auto sm:right-0 sm:top-full top-14 mt-1 sm:mt-2 w-auto sm:w-96 max-w-[calc(100vw-20px)] sm:max-w-none bg-white dark:bg-[#212121] rounded-2xl shadow-2xl border border-gray-200 dark:border-[#383838] py-2 z-50 animate-in fade-in zoom-in-95 duration-150 overflow-hidden">
-              {/* Header */}
-              <div className="px-4 py-3 border-b border-gray-100 dark:border-[#303030] flex items-center justify-between">
+            <div className="fixed inset-x-3 sm:inset-auto sm:right-0 sm:top-full top-14 mt-1 sm:mt-2 w-auto sm:w-96 bg-[var(--bg-elevated)] rounded-2xl shadow-2xl border border-[var(--border-default)] py-2 z-50 overflow-hidden">
+              <div className="px-4 py-2.5 border-b border-[var(--border-default)] flex items-center justify-between">
                 <div className="flex items-center gap-2">
-                  <span className="font-bold text-sm text-gray-900 dark:text-white">
-                    Notifikasi
-                  </span>
-                  {unreadNotificationCount > 0 ? (
-                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-100 dark:bg-red-950/60 text-red-600 dark:text-red-400">
-                      {unreadNotificationCount} baru
+                  <span className="font-bold text-sm text-[var(--text-primary)]">Notifications</span>
+                  {unreadNotificationCount > 0 && (
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#FF0033]/10 text-[#FF0033]">
+                      {unreadNotificationCount} new
                     </span>
-                  ) : notifications.length > 0 ? (
-                    <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-gray-100 dark:bg-[#303030] text-gray-600 dark:text-gray-400">
-                      {notifications.length}
-                    </span>
-                  ) : null}
+                  )}
                 </div>
 
                 {notifications.length > 0 && (
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-1">
                     <button
                       id="notif-mark-all-read-btn"
+                      type="button"
                       onClick={markNotificationsAsRead}
-                      title="Tandai semua sudah dibaca"
-                      className="p-1 text-xs text-gray-500 dark:text-gray-400 hover:text-blue-600 dark:hover:text-blue-400 rounded-md hover:bg-gray-100 dark:hover:bg-[#2d2d2d] transition-colors flex items-center gap-1 cursor-pointer"
+                      className="px-2 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] rounded-md hover:bg-[var(--bg-hover)] flex items-center gap-1 cursor-pointer"
                     >
                       <Check className="w-3.5 h-3.5" />
-                      <span className="text-[11px]">Dibaca</span>
+                      <span>Mark read</span>
                     </button>
                     <button
                       id="notif-clear-all-btn"
+                      type="button"
                       onClick={clearAllNotifications}
-                      title="Hapus semua notifikasi"
-                      className="p-1 text-xs text-gray-400 hover:text-red-500 rounded-md hover:bg-gray-100 dark:hover:bg-[#2d2d2d] transition-colors cursor-pointer"
+                      aria-label="Clear all notifications"
+                      className="p-1.5 text-[var(--text-secondary)] hover:text-red-500 rounded-md hover:bg-[var(--bg-hover)] cursor-pointer"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -558,112 +506,53 @@ export const Navbar: React.FC = () => {
                 )}
               </div>
 
-              {/* Body */}
-              <div className="max-h-[70vh] sm:max-h-96 overflow-y-auto divide-y divide-gray-100 dark:divide-[#282828] scrollbar-none">
+              <div className="max-h-[65vh] sm:max-h-96 overflow-y-auto divide-y divide-[var(--border-subtle)]">
                 {notifications.length === 0 ? (
                   <div className="px-6 py-10 text-center flex flex-col items-center">
-                    <div className="w-12 h-12 rounded-full bg-gray-100 dark:bg-[#2a2a2a] flex items-center justify-center text-gray-400 dark:text-gray-500 mb-3">
-                      <Bell className="w-6 h-6" />
-                    </div>
-                    <h4 className="text-sm font-semibold text-gray-900 dark:text-white mb-1">
-                      Belum Ada Notifikasi
-                    </h4>
-                    <p className="text-xs text-gray-500 dark:text-gray-400 leading-relaxed max-w-[240px] mb-4">
-                      Notifikasi akan otomatis muncul saat channel yang kamu subscribe mengupload video atau VT (Shorts) baru.
+                    <Bell className="w-8 h-8 text-[var(--text-secondary)] opacity-50 mb-2" />
+                    <p className="text-sm font-semibold text-[var(--text-primary)]">No updates yet</p>
+                    <p className="text-xs text-[var(--text-secondary)] mt-1 max-w-[230px]">
+                      Recent uploads from channels you subscribe to appear here.
                     </p>
-                    <button
-                      id="notif-explore-subs-btn"
-                      onClick={() => {
-                        setCurrentView('subscriptions');
-                        setIsNotificationsOpen(false);
-                      }}
-                      className="px-4 py-1.5 text-xs font-semibold rounded-full bg-red-600 text-white hover:bg-red-700 transition-colors shadow-sm cursor-pointer"
-                    >
-                      Jelajahi Subscriptions
-                    </button>
                   </div>
                 ) : (
                   notifications.map((notif) => (
                     <div
                       key={notif.id}
-                      id={`notif-item-${notif.id}`}
-                      onClick={() => {
-                        markNotificationAsRead(notif.id);
-                        if (notif.videoId) {
-                          playVideoById(notif.videoId);
-                        }
-                        setIsNotificationsOpen(false);
-                      }}
-                      className={`group w-full p-3 flex items-start gap-3 hover:bg-gray-50 dark:hover:bg-[#2a2a2a] text-left transition-colors cursor-pointer relative ${
-                        !notif.isRead ? 'bg-blue-50/60 dark:bg-blue-950/20' : ''
+                      className={`group flex items-start gap-3 p-3 hover:bg-[var(--bg-hover)] transition-colors relative ${
+                        !notif.isRead ? 'bg-blue-500/5' : ''
                       }`}
                     >
-                      {/* Avatar */}
-                      <div className="relative shrink-0 mt-0.5">
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img
-                          src={notif.channelAvatar}
-                          alt={notif.channelName}
-                          className="w-10 h-10 rounded-full object-cover border border-gray-200 dark:border-[#333]"
-                          referrerPolicy="no-referrer"
-                          onError={(e) => {
-                            e.currentTarget.src = `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(notif.channelName || 'YT')}`;
-                          }}
-                        />
-                        {!notif.isRead && (
-                          <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-blue-600 border-2 border-white dark:border-[#212121]" />
-                        )}
-                      </div>
-
-                      {/* Content */}
-                      <div className="flex-1 min-w-0 pr-1">
-                        <div className="flex items-center gap-1.5 mb-0.5">
-                          <span className="text-[11px] font-bold text-gray-800 dark:text-gray-200 truncate">
-                            {notif.channelName}
-                          </span>
-                          {notif.type === 'shorts' ? (
-                            <span className="px-1.5 py-0.2 rounded text-[9px] font-extrabold bg-red-100 dark:bg-red-950 text-red-600 dark:text-red-400 uppercase tracking-wide">
-                              VT Baru
-                            </span>
-                          ) : (
-                            <span className="px-1.5 py-0.2 rounded text-[9px] font-semibold bg-gray-100 dark:bg-[#333] text-gray-600 dark:text-gray-300">
-                              Video
-                            </span>
-                          )}
-                        </div>
-
-                        <p className="text-xs text-gray-900 dark:text-gray-100 line-clamp-2 leading-snug font-medium group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors">
-                          {notif.title}
-                        </p>
-
-                        <div className="flex items-center gap-2 mt-1">
-                          <span className="text-[10px] text-gray-500 dark:text-gray-400">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          markNotificationAsRead(notif.id);
+                          if (notif.videoId) playVideoById(notif.videoId);
+                          setIsNotificationsOpen(false);
+                        }}
+                        className="flex-1 flex items-start gap-3 text-left min-w-0 cursor-pointer"
+                      >
+                        <ChannelAvatar src={notif.channelAvatar} name={notif.channelName} size="md" />
+                        <div className="flex-1 min-w-0">
+                          <p className="text-xs text-[var(--text-primary)] line-clamp-2 leading-snug font-medium">
+                            {notif.title}
+                          </p>
+                          <span className="text-[11px] text-[var(--text-secondary)] mt-1 block">
                             {notif.timeAgo}
                           </span>
                         </div>
-                      </div>
+                        {notif.thumbnail && (
+                          <div className="w-16 h-9 rounded-md overflow-hidden shrink-0 bg-neutral-900">
+                            <SmoothThumbnail src={notif.thumbnail} alt="" className="w-full h-full object-cover" />
+                          </div>
+                        )}
+                      </button>
 
-                      {/* Video Thumbnail */}
-                      {notif.thumbnail && (
-                        <div className="w-16 h-10 rounded-md overflow-hidden shrink-0 bg-neutral-900 border border-gray-100 dark:border-[#303030]">
-                          <SmoothThumbnail
-                            src={notif.thumbnail}
-                            alt="Video Thumbnail"
-                            aspectRatioClass="aspect-video"
-                            className="w-full h-full object-cover"
-                          />
-                        </div>
-                      )}
-
-                      {/* Single Dismiss Button */}
                       <button
-                        id={`dismiss-notif-${notif.id}`}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          removeNotification(notif.id);
-                        }}
-                        title="Hapus notifikasi"
-                        className="opacity-0 group-hover:opacity-100 p-1 text-gray-400 hover:text-red-500 rounded-md hover:bg-gray-200 dark:hover:bg-[#383838] transition-all absolute top-2 right-2 cursor-pointer"
+                        type="button"
+                        onClick={() => removeNotification(notif.id)}
+                        aria-label="Dismiss notification"
+                        className="p-1 text-[var(--text-secondary)] hover:text-red-500 rounded-md opacity-70 sm:opacity-0 group-hover:opacity-100 focus:opacity-100 cursor-pointer shrink-0"
                       >
                         <X className="w-3.5 h-3.5" />
                       </button>
@@ -675,32 +564,118 @@ export const Navbar: React.FC = () => {
           )}
         </div>
 
-        {/* Theme Toggle (Dark / Light) */}
-        <button
+        {/* Theme Switcher */}
+        <IconButton
           id="navbar-theme-toggle-btn"
+          label={isDarkMode ? 'Switch to Light theme' : 'Switch to Dark theme'}
+          title={`Theme: ${themeMode} (click to toggle)`}
           onClick={toggleDarkMode}
-          title={isDarkMode ? 'Beralih ke Tema Terang (Light Mode)' : 'Beralih ke Tema Gelap (Dark Mode)'}
-          className="p-2.5 rounded-full hover:bg-gray-100 dark:hover:bg-[#272727] text-gray-700 dark:text-gray-200 transition-all touch-manipulation cursor-pointer group active:scale-95"
         >
-          {isDarkMode ? (
-            <Sun className="w-5 h-5 text-amber-400 group-hover:rotate-45 transition-transform duration-300" />
+          {themeMode === 'system' ? (
+            <Monitor className="w-5 h-5" />
+          ) : isDarkMode ? (
+            <Sun className="w-5 h-5 text-amber-400" />
           ) : (
-            <Moon className="w-5 h-5 text-gray-700 dark:text-gray-200 group-hover:-rotate-12 transition-transform duration-300" />
+            <Moon className="w-5 h-5" />
           )}
-        </button>
+        </IconButton>
 
-        {/* Settings Button */}
-        <button
-          id="navbar-settings-btn"
-          onClick={() => {
-            setCurrentView('settings');
-            setActiveVideo(null);
-          }}
-          title="Pengaturan & SponsorBlock"
-          className="p-2.5 rounded-full hover:bg-gray-100 dark:hover:bg-[#272727] text-gray-700 dark:text-gray-200 transition-colors touch-manipulation cursor-pointer"
-        >
-          <Settings className="w-5 h-5" />
-        </button>
+        {/* Local Profile Menu */}
+        <div ref={profileMenuRef} className="relative">
+          <button
+            id="navbar-profile-menu-btn"
+            type="button"
+            onClick={() => setIsProfileMenuOpen((prev) => !prev)}
+            aria-label="Local profile menu"
+            aria-expanded={isProfileMenuOpen}
+            className="flex items-center gap-2 p-1 rounded-full hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
+          >
+            {user ? (
+              <ChannelAvatar src={user.avatar} name={user.name} size="sm" />
+            ) : (
+              <div className="w-8 h-8 rounded-full bg-[var(--bg-chip)] flex items-center justify-center text-[var(--text-secondary)] border border-[var(--border-default)]">
+                <UserIcon className="w-4 h-4" />
+              </div>
+            )}
+          </button>
+
+          {isProfileMenuOpen && (
+            <div className="absolute right-0 top-full mt-2 w-64 bg-[var(--bg-elevated)] rounded-2xl shadow-2xl border border-[var(--border-default)] py-2 z-50">
+              <div className="px-4 py-2.5 border-b border-[var(--border-default)]">
+                {user ? (
+                  <div className="flex items-center gap-3">
+                    <ChannelAvatar src={user.avatar} name={user.name} size="md" />
+                    <div className="min-w-0">
+                      <p className="text-sm font-bold text-[var(--text-primary)] truncate">{user.name}</p>
+                      <p className="text-xs text-[var(--text-secondary)] truncate">{user.handle}</p>
+                    </div>
+                  </div>
+                ) : (
+                  <div>
+                    <p className="text-sm font-bold text-[var(--text-primary)]">Guest Session</p>
+                    <p className="text-xs text-[var(--text-secondary)]">No local profile selected</p>
+                  </div>
+                )}
+                <div className="mt-2 flex items-center gap-1.5 text-[11px] text-emerald-600 dark:text-emerald-400">
+                  <Shield className="w-3.5 h-3.5 shrink-0" />
+                  <span>Stored locally on this browser</span>
+                </div>
+              </div>
+
+              <div className="py-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsProfileMenuOpen(false);
+                    setIsLoginModalOpen(true);
+                  }}
+                  className="w-full px-4 py-2.5 text-left text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] flex items-center gap-3 cursor-pointer"
+                >
+                  <UserIcon className="w-4 h-4 text-[var(--text-secondary)]" />
+                  <span>{user ? 'Manage Local Profiles' : 'Create / Select Profile'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsProfileMenuOpen(false);
+                    setCurrentView('library');
+                  }}
+                  className="w-full px-4 py-2.5 text-left text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] flex items-center gap-3 cursor-pointer"
+                >
+                  <FolderHeart className="w-4 h-4 text-[var(--text-secondary)]" />
+                  <span>Your Library</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsProfileMenuOpen(false);
+                    openSettingsSection('appearance');
+                  }}
+                  className="w-full px-4 py-2.5 text-left text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] flex items-center gap-3 cursor-pointer"
+                >
+                  <Settings className="w-4 h-4 text-[var(--text-secondary)]" />
+                  <span>Settings</span>
+                </button>
+
+                {user && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      signOut();
+                      setIsProfileMenuOpen(false);
+                    }}
+                    className="w-full px-4 py-2.5 text-left text-xs font-medium text-red-500 hover:bg-red-500/10 flex items-center gap-3 cursor-pointer"
+                  >
+                    <LogOut className="w-4 h-4" />
+                    <span>Switch to Guest</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
       </div>
     </header>
   );

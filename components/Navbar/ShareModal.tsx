@@ -1,22 +1,28 @@
 'use client';
 
 import React, { useState } from 'react';
-import { X, Copy, Check, Share2, MessageCircle, Send, Globe } from 'lucide-react';
+import { Copy, Check, MessageCircle, Send, Globe } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
+import { Dialog, useToast } from '@/components/common';
 
 export const ShareModal: React.FC = () => {
   const { shareModalVideo, setShareModalVideo } = useApp();
+  const { showToast } = useToast();
   const [copied, setCopied] = useState(false);
 
   if (!shareModalVideo) return null;
 
-  const videoUrl = `https://www.youtube.com/watch?v=${shareModalVideo.youtubeId}`;
-  const embedCode = `<iframe width="560" height="315" src="https://www.youtube.com/embed/${shareModalVideo.youtubeId}" frameborder="0" allowfullscreen></iframe>`;
+  const videoUrl = `https://www.youtube.com/watch?v=${encodeURIComponent(shareModalVideo.youtubeId)}`;
 
-  const handleCopyLink = () => {
-    navigator.clipboard.writeText(videoUrl);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+  const handleCopyLink = async () => {
+    try {
+      await navigator.clipboard.writeText(videoUrl);
+      setCopied(true);
+      showToast('Video link copied to clipboard', 'success');
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      showToast('Could not copy link', 'error');
+    }
   };
 
   const socialLinks = [
@@ -29,7 +35,7 @@ export const ShareModal: React.FC = () => {
     {
       name: 'X (Twitter)',
       icon: Send,
-      color: 'bg-black dark:bg-[#333] hover:bg-gray-800',
+      color: 'bg-neutral-900 dark:bg-neutral-700 hover:bg-neutral-800',
       url: `https://twitter.com/intent/tweet?text=${encodeURIComponent(shareModalVideo.title)}&url=${encodeURIComponent(videoUrl)}`,
     },
     {
@@ -41,48 +47,37 @@ export const ShareModal: React.FC = () => {
   ];
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 animate-in fade-in duration-200">
-      <div className="relative w-full max-w-lg bg-white dark:bg-[#212121] rounded-2xl shadow-2xl p-6 text-gray-900 dark:text-gray-100 border border-gray-200 dark:border-[#383838]">
-        {/* Header */}
-        <div className="flex items-center justify-between pb-3 border-b border-gray-200 dark:border-[#383838]">
-          <div className="flex items-center gap-2">
-            <Share2 className="w-5 h-5 text-red-600" />
-            <h3 className="text-lg font-bold">Share</h3>
-          </div>
-          <button
-            id="close-share-modal-btn"
-            onClick={() => setShareModalVideo(null)}
-            className="p-1.5 rounded-full hover:bg-gray-100 dark:hover:bg-[#383838] transition-colors text-gray-500 hover:text-gray-900 dark:text-gray-400 dark:hover:text-white"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
-
-        {/* Video preview mini */}
-        <div className="flex items-center gap-3 my-4 p-2.5 bg-gray-50 dark:bg-[#181818] rounded-xl border border-gray-200 dark:border-[#333]">
-          <div className="w-16 h-10 rounded-lg overflow-hidden bg-black shrink-0 relative">
+    <Dialog
+      isOpen={Boolean(shareModalVideo)}
+      onClose={() => setShareModalVideo(null)}
+      title="Share Video"
+      maxWidthClass="max-w-lg"
+    >
+      <div className="p-5 space-y-4">
+        <div className="flex items-center gap-3 p-2.5 bg-[var(--bg-secondary)] rounded-xl border border-[var(--border-default)]">
+          <div className="w-16 h-10 rounded-lg overflow-hidden bg-black shrink-0">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src={shareModalVideo.thumbnailUrl}
               alt={shareModalVideo.title}
               className="w-full h-full object-cover"
+              referrerPolicy="no-referrer"
             />
           </div>
           <div className="min-w-0 flex-1">
-            <p className="text-xs font-semibold truncate">{shareModalVideo.title}</p>
-            <p className="text-[11px] text-gray-500 dark:text-gray-400">{shareModalVideo.channelTitle}</p>
+            <p className="text-xs font-semibold text-[var(--text-primary)] truncate">{shareModalVideo.title}</p>
+            <p className="text-[11px] text-[var(--text-secondary)] truncate">{shareModalVideo.channelTitle}</p>
           </div>
         </div>
 
-        {/* Social Share Buttons */}
-        <div className="grid grid-cols-3 gap-2.5 my-4">
+        <div className="grid grid-cols-3 gap-2.5">
           {socialLinks.map((item) => (
             <a
               key={item.name}
               href={item.url}
               target="_blank"
               rel="noopener noreferrer"
-              className={`flex flex-col items-center justify-center p-3 rounded-xl text-white ${item.color} transition-all active:scale-95 text-xs font-medium gap-1.5 shadow-xs`}
+              className={`flex flex-col items-center justify-center p-3 rounded-xl text-white ${item.color} transition-colors text-xs font-medium gap-1.5`}
             >
               <item.icon className="w-5 h-5" />
               <span>{item.name}</span>
@@ -90,43 +85,44 @@ export const ShareModal: React.FC = () => {
           ))}
         </div>
 
-        {/* Copy Link Input */}
-        <div className="mt-4">
-          <label className="block text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400 mb-1.5">
-            Video link
+        <div>
+          <label
+            htmlFor="share-video-url-input"
+            className="block text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)] mb-1.5"
+          >
+            Video Link
           </label>
-          <div className="flex items-center gap-2 p-1.5 bg-gray-100 dark:bg-[#181818] rounded-xl border border-gray-300 dark:border-[#404040]">
+          <div className="flex items-center gap-2 p-1.5 bg-[var(--bg-secondary)] rounded-xl border border-[var(--border-default)]">
             <input
               id="share-video-url-input"
               type="text"
               readOnly
               value={videoUrl}
-              className="w-full px-2 py-1 bg-transparent text-xs text-gray-800 dark:text-gray-200 focus:outline-none select-all"
+              className="w-full px-2 py-1 bg-transparent text-xs text-[var(--text-primary)] focus:outline-none select-all"
             />
             <button
               id="share-copy-link-btn"
+              type="button"
               onClick={handleCopyLink}
-              className={`px-4 py-1.5 rounded-lg text-xs font-medium transition-colors flex items-center gap-1.5 shrink-0 ${
-                copied
-                  ? 'bg-emerald-600 text-white'
-                  : 'bg-red-600 hover:bg-red-700 text-white'
+              className={`px-4 py-1.5 rounded-lg text-xs font-semibold transition-colors flex items-center gap-1.5 shrink-0 cursor-pointer ${
+                copied ? 'bg-emerald-600 text-white' : 'bg-[#FF0033] hover:bg-[#D9002B] text-white'
               }`}
             >
               {copied ? (
                 <>
                   <Check className="w-3.5 h-3.5" />
-                  Copied!
+                  <span>Copied</span>
                 </>
               ) : (
                 <>
                   <Copy className="w-3.5 h-3.5" />
-                  Copy
+                  <span>Copy</span>
                 </>
               )}
             </button>
           </div>
         </div>
       </div>
-    </div>
+    </Dialog>
   );
 };

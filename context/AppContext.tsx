@@ -1,23 +1,48 @@
 'use client';
 
 import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { Video, Channel, Comment, User, NotificationItem, PageView, SponsorBlockSettings, SponsorCategory, DeArrowSettings } from '@/types';
-import { INITIAL_VIDEOS, INITIAL_COMMENTS } from '@/data/videos';
-import { INITIAL_CHANNELS } from '@/data/channels';
+import {
+  Video,
+  Channel,
+  Comment,
+  User,
+  LocalProfile,
+  NotificationItem,
+  PageView,
+  SettingsTab,
+  SponsorBlockSettings,
+  SponsorCategory,
+  DeArrowSettings,
+  ThemeMode,
+  AppSettings,
+  AppearanceSettings,
+  PlaybackSettings,
+  InterfaceSettings,
+  Playlist,
+} from '@/types';
+import { INITIAL_VIDEOS } from '@/data/videos';
 import { INITIAL_SHORTS } from '@/data/shorts';
-import { DEFAULT_SPONSORBLOCK_SETTINGS } from '@/lib/sponsorblock';
-import { DEFAULT_DEARROW_SETTINGS } from '@/lib/dearrow';
-import { getStoredItem, setStoredItem } from '@/lib/indexedDB';
-import { filterFreshVideos, isFreshAndHotVideo } from '@/lib/video-freshness';
+import { ThemeSettingsProvider, useThemeSettings } from './ThemeSettingsContext';
+import { ProfileProvider, useProfile } from './ProfileContext';
+import { LibraryProvider, useLibrary } from './LibraryContext';
+import { validateImportPayload } from '@/lib/validation/importExport';
 
 interface AppContextType {
+  // Profile
   user: User | null;
   setUser: (user: User | null) => void;
+  profiles: LocalProfile[];
+  createLocalProfile: (input: { name: string; avatar?: string; handle?: string }) => LocalProfile | null;
+  updateLocalProfile: (partial: Partial<LocalProfile>) => void;
+  switchLocalProfile: (profileId: string) => void;
+  deleteLocalProfile: (profileId: string) => void;
+  resetLocalProfile: () => void;
   signInDemoUser: () => void;
   signOut: () => void;
   isLoginModalOpen: boolean;
   setIsLoginModalOpen: (open: boolean) => void;
 
+  // Videos & Feeds
   videos: Video[];
   shorts: Video[];
   fetchShorts: (query?: string, isAppend?: boolean) => Promise<void>;
@@ -28,8 +53,10 @@ interface AppContextType {
   playDirectYouTubeVideo: (youtubeIdOrUrl: string) => Promise<void>;
   addNewVideo: (video: Omit<Video, 'id' | 'views' | 'likes' | 'dislikes' | 'uploadedAt' | 'commentsCount'>) => void;
   searchYouTube: (query: string) => Promise<Video[]>;
+  videoError: string | null;
+  clearVideoError: () => void;
 
-  // Mini Floating PiP Player
+  // Mini Floating PiP Player & Playback
   isMiniPlayerDismissed: boolean;
   dismissMiniPlayer: () => void;
   restoreWatchPage: () => void;
@@ -40,28 +67,44 @@ interface AppContextType {
   setPlayerCurrentTime: React.Dispatch<React.SetStateAction<number>>;
   playerDuration: number;
   setPlayerDuration: React.Dispatch<React.SetStateAction<number>>;
+  isTheaterMode: boolean;
+  setIsTheaterMode: (theater: boolean) => void;
+  toggleTheaterMode: () => void;
 
+  // Settings & Theme
+  themeMode: ThemeMode;
+  setThemeMode: (mode: ThemeMode) => void;
+  appSettings: AppSettings;
+  updateAppearanceSettings: (partial: Partial<AppearanceSettings>) => void;
+  updatePlaybackSettings: (partial: Partial<PlaybackSettings>) => void;
+  updateInterfaceSettings: (partial: Partial<InterfaceSettings>) => void;
+  resetAllSettings: () => void;
   sponsorBlockSettings: SponsorBlockSettings;
   setSponsorBlockSettings: React.Dispatch<React.SetStateAction<SponsorBlockSettings>>;
   updateSponsorBlockSettings: (partial: Partial<SponsorBlockSettings>) => void;
   toggleSponsorCategory: (category: SponsorCategory) => void;
-
   deArrowSettings: DeArrowSettings;
   setDeArrowSettings: React.Dispatch<React.SetStateAction<DeArrowSettings>>;
   updateDeArrowSettings: (partial: Partial<DeArrowSettings>) => void;
   resetDeArrowSettings: () => void;
 
+  // Navigation
   currentView: PageView;
   setCurrentView: (view: PageView) => void;
   previousView: PageView;
   setPreviousView: (view: PageView) => void;
+  settingsTab: SettingsTab;
+  setSettingsTab: (tab: SettingsTab) => void;
+  openSettingsSection: (tab: SettingsTab) => void;
 
+  // Channel
   activeChannel: Channel | null;
   setActiveChannel: (channel: Channel | null) => void;
   openChannel: (channelOrTitle: Channel | string, fallbackAvatar?: string, channelId?: string, handle?: string) => void;
   updateChannelInState: (updated: Channel) => void;
   minimizeWatchToPopUp: () => void;
 
+  // Search & Filter
   selectedCategory: string;
   setSelectedCategory: (category: string) => void;
   searchQuery: string;
@@ -71,55 +114,65 @@ interface AppContextType {
   removeSearchHistory: (query: string) => void;
   clearSearchHistory: () => void;
 
+  // Library & Subscriptions
   channels: Channel[];
   subscribedChannelIds: string[];
   toggleSubscribe: (channelId: string) => void;
-
   likedVideoIds: string[];
   dislikedVideoIds: string[];
   toggleLikeVideo: (videoId: string, videoObj?: Video) => void;
   toggleDislikeVideo: (videoId: string) => void;
-
   watchLaterIds: string[];
   toggleWatchLater: (videoId: string, videoObj?: Video) => void;
   removeWatchLater: (videoId: string) => void;
-
   historyVideoIds: string[];
   removeHistoryItem: (videoId: string) => void;
   clearHistory: () => void;
-
+  playlists: Playlist[];
+  createPlaylist: (title: string, description?: string, initialVideo?: Video) => Playlist | null;
+  renamePlaylist: (playlistId: string, title: string, description?: string) => void;
+  deletePlaylist: (playlistId: string) => void;
+  addVideoToPlaylist: (playlistId: string, video: Video) => void;
+  removeVideoFromPlaylist: (playlistId: string, videoId: string) => void;
+  playlistModalVideo: Video | null;
+  setPlaylistModalVideo: (video: Video | null) => void;
+  hiddenVideoIds: string[];
+  hideVideo: (videoId: string) => void;
+  unhideAllVideos: () => void;
   savedVideosMap: Record<string, Video>;
 
+  // Data Backup & Clear
+  exportAllUserData: () => string;
+  importAllUserData: (jsonText: string) => { ok: boolean; error?: string };
+  clearAllLocalData: () => void;
+
+  // Comments
   comments: Record<string, Comment[]>;
   addComment: (videoId: string, text: string) => void;
   toggleCommentLike: (videoId: string, commentId: string) => void;
 
+  // UI Chrome
   isSidebarOpen: boolean;
   setIsSidebarOpen: (open: boolean) => void;
   toggleSidebar: () => void;
-
   isDarkMode: boolean;
   setIsDarkMode: (dark: boolean) => void;
   toggleDarkMode: () => void;
-
   isVoiceModalOpen: boolean;
   setIsVoiceModalOpen: (open: boolean) => void;
-
   isMobileSearchOpen: boolean;
   setIsMobileSearchOpen: (open: boolean) => void;
-
   isUploadModalOpen: boolean;
   setIsUploadModalOpen: (open: boolean) => void;
-
   isLoadingVideos: boolean;
   setIsLoadingVideos: (loading: boolean) => void;
-  fetchTrendingVideos: (forceRefresh?: boolean, category?: string) => Promise<void>;
+  fetchTrendingVideos: (isSilent?: boolean, category?: string, forceRefresh?: boolean) => Promise<void>;
   loadMoreVideos: () => Promise<void>;
   isFetchingMore: boolean;
-
   shareModalVideo: Video | null;
   setShareModalVideo: (video: Video | null) => void;
 
+  // Notifications
   notifications: NotificationItem[];
   unreadNotificationCount: number;
   markNotificationsAsRead: () => void;
@@ -128,312 +181,89 @@ interface AppContextType {
   clearAllNotifications: () => void;
 }
 
-const DEFAULT_USER: User = {
-  id: 'user-default',
-  name: 'Developer Account',
-  email: 'developer@nexttube.app',
-  avatar: '/friends/saddam.jpg',
-  handle: '@nexttube_creator',
-};
-
-const INITIAL_NOTIFICATIONS: NotificationItem[] = [
-  {
-    id: 'n-1',
-    title: 'freeCodeCamp.org uploaded: Next.js 15 Full Tutorial & App Router',
-    channelName: 'freeCodeCamp.org',
-    channelAvatar: '/images/freecodecomp.png',
-    timeAgo: '2 hours ago',
-    thumbnail: 'https://i.ytimg.com/vi/1WmNXEVia8I/hqdefault.jpg',
-    isRead: false,
-    videoId: 'v-1',
-  },
-  {
-    id: 'n-2',
-    title: 'Programming with Mosh is live: Master Modern TypeScript & React',
-    channelName: 'Programming with Mosh',
-    channelAvatar: '/images/mos.jpg',
-    timeAgo: '5 hours ago',
-    thumbnail: 'https://i.ytimg.com/vi/Ke90Tje7VS0/hqdefault.jpg',
-    isRead: false,
-    videoId: 'v-4',
-  },
-  {
-    id: 'n-3',
-    title: 'Harvard CS50 posted new lecture materials: CS50 AI Algorithms',
-    channelName: 'Harvard CS50',
-    channelAvatar: '/images/cs.png',
-    timeAgo: '1 day ago',
-    thumbnail: 'https://i.ytimg.com/vi/jS4aFq5-91M/hqdefault.jpg',
-    isRead: true,
-    videoId: 'v-6',
-  },
-];
-
 const AppContext = createContext<AppContextType | undefined>(undefined);
 
-export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [user, setUser] = useState<User | null>(DEFAULT_USER);
-  const [isLoginModalOpen, setIsLoginModalOpen] = useState(false);
+const AppInnerProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const themeCtx = useThemeSettings();
+  const profileCtx = useProfile();
+  const libraryCtx = useLibrary();
+
   const [videos, setVideos] = useState<Video[]>(INITIAL_VIDEOS);
   const [shorts, setShorts] = useState<Video[]>(INITIAL_SHORTS);
   const [searchResults, setSearchResults] = useState<Video[]>([]);
   const [activeVideo, setActiveVideo] = useState<Video | null>(null);
   const [currentView, setCurrentView] = useState<PageView>('home');
   const [previousView, setPreviousView] = useState<PageView>('home');
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>('appearance');
   const [activeChannel, setActiveChannel] = useState<Channel | null>(null);
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
   const [searchQuery, setSearchQuery] = useState<string>('');
-  const [searchHistory, setSearchHistory] = useState<string[]>([]);
-  const [channels, setChannels] = useState<Channel[]>(INITIAL_CHANNELS);
-  const [subscribedChannelIds, setSubscribedChannelIds] = useState<string[]>([
-    'c-sebastian-tedy',
-    'c-windah-basudara',
-    'c-gadgetin',
-    'c-kompas-tv',
-  ]);
-  const [likedVideoIds, setLikedVideoIds] = useState<string[]>([]);
-  const [dislikedVideoIds, setDislikedVideoIds] = useState<string[]>([]);
-  const [watchLaterIds, setWatchLaterIds] = useState<string[]>([]);
-  const [historyVideoIds, setHistoryVideoIds] = useState<string[]>([]);
-  const [savedVideosMap, setSavedVideosMap] = useState<Record<string, Video>>({});
-  const [comments, setComments] = useState<Record<string, Comment[]>>(INITIAL_COMMENTS);
   const [isSidebarOpen, setIsSidebarOpen] = useState<boolean>(false);
-  const [isDarkMode, setIsDarkMode] = useState<boolean>(true);
   const [isVoiceModalOpen, setIsVoiceModalOpen] = useState<boolean>(false);
   const [isMobileSearchOpen, setIsMobileSearchOpen] = useState<boolean>(false);
   const [isUploadModalOpen, setIsUploadModalOpen] = useState<boolean>(false);
   const [isLoadingVideos, setIsLoadingVideos] = useState<boolean>(true);
   const [isFetchingMore, setIsFetchingMore] = useState<boolean>(false);
+  const [videoError, setVideoError] = useState<string | null>(null);
   const [recommendationPage, setRecommendationPage] = useState<number>(1);
   const [shareModalVideo, setShareModalVideo] = useState<Video | null>(null);
   const [readNotificationIds, setReadNotificationIds] = useState<string[]>([]);
   const [dismissedNotificationIds, setDismissedNotificationIds] = useState<string[]>([]);
-  const [isHydrated, setIsHydrated] = useState<boolean>(false);
 
-  // Initialize and load persistent user data from IndexedDB
-
-  useEffect(() => {
-    let isCancelled = false;
-
-    const hydrateFromIndexedDB = async () => {
-      try {
-        const todayKey = new Date().toDateString();
-        const [
-          savedSubs,
-          savedCustomChannels,
-          savedLikes,
-          savedDislikes,
-          savedWatchLater,
-          savedHistory,
-          savedSavedVideos,
-          savedDark,
-          savedSearchHist,
-          savedDailyVideos,
-          savedDailyDate,
-        ] = await Promise.all([
-          getStoredItem<string[]>('subscribedChannelIds', []),
-          getStoredItem<Channel[]>('channels', INITIAL_CHANNELS),
-          getStoredItem<string[]>('likedVideoIds', []),
-          getStoredItem<string[]>('dislikedVideoIds', []),
-          getStoredItem<string[]>('watchLaterIds', []),
-          getStoredItem<string[]>('historyVideoIds', []),
-          getStoredItem<Record<string, Video>>('savedVideosMap', {}),
-          getStoredItem<boolean | null>('isDarkMode', null),
-          getStoredItem<string[]>('searchHistory', []),
-          getStoredItem<Video[]>('dailyHomeVideos', []),
-          getStoredItem<string>('dailyHomeDate', ''),
-        ]);
-
-        if (!isCancelled) {
-          const subs = Array.isArray(savedSubs) ? savedSubs : [];
-          setSubscribedChannelIds(subs);
-
-          // Merge default channels with saved channels from IndexedDB, cleaning any legacy dummy data
-          const channelMap = new Map<string, Channel>();
-          INITIAL_CHANNELS.forEach((c) => channelMap.set(c.id, { ...c, isSubscribed: subs.includes(c.id) }));
-          if (Array.isArray(savedCustomChannels)) {
-            savedCustomChannels.forEach((c) => {
-              if (c && c.id) {
-                const isDummy = c.subscribers === '120K+' || c.subscribers === '100K+' || (c.banner && c.banner.includes('photo-1618005182384'));
-                channelMap.set(c.id, {
-                  ...c,
-                  banner: isDummy ? '' : c.banner,
-                  subscribers: isDummy ? '' : c.subscribers,
-                  description: isDummy ? '' : c.description,
-                  isSubscribed: subs.includes(c.id),
-                });
-              }
-            });
-          }
-          const mergedChannels = Array.from(channelMap.values());
-          setChannels(mergedChannels);
-
-          // Proactively sync live YouTube data for any subscribed channels in the background
-          if (subs.length > 0) {
-            subs.forEach((subId) => {
-              const matched = mergedChannels.find((c) => c.id === subId || c.title.toLowerCase() === subId.toLowerCase());
-              const query = matched?.title || subId.replace(/^c-/, '');
-              if (query && (!matched?.subscribers || matched.subscribers === '120K+' || !matched?.banner)) {
-                fetch(`/api/youtube/channel?q=${encodeURIComponent(query)}`)
-                  .then((res) => res.json())
-                  .then((data) => {
-                    if (data?.channel) {
-                      setChannels((curr) => {
-                        const idx = curr.findIndex((item) => item.id === subId || item.id === data.channel.id || item.title.toLowerCase() === data.channel.title.toLowerCase());
-                        if (idx >= 0) {
-                          const updated = [...curr];
-                          updated[idx] = {
-                            ...updated[idx],
-                            ...data.channel,
-                            isSubscribed: true,
-                          };
-                          return updated;
-                        }
-                        return [{ ...data.channel, isSubscribed: true }, ...curr];
-                      });
-                    }
-                  })
-                  .catch(() => {});
-              }
-            });
-          }
-
-          if (Array.isArray(savedLikes)) setLikedVideoIds(savedLikes);
-          if (Array.isArray(savedDislikes)) setDislikedVideoIds(savedDislikes);
-          if (Array.isArray(savedWatchLater)) setWatchLaterIds(savedWatchLater);
-          if (Array.isArray(savedHistory)) setHistoryVideoIds(savedHistory);
-          if (savedSavedVideos && typeof savedSavedVideos === 'object') setSavedVideosMap(savedSavedVideos);
-          if (typeof savedDark === 'boolean') {
-            setIsDarkMode(savedDark);
-          } else {
-            try {
-              const localDark = localStorage.getItem('nexttube_dark_mode');
-              if (localDark === 'false') {
-                setIsDarkMode(false);
-              } else {
-                setIsDarkMode(true);
-              }
-            } catch {
-              setIsDarkMode(true);
-            }
-          }
-          if (Array.isArray(savedSearchHist)) {
-            // Filter out any leftover initial mock search items
-            const cleanedHistory = savedSearchHist.filter(
-              (item) =>
-                item &&
-                typeof item === 'string' &&
-                item !== 'Next.js 15 Full Course' &&
-                item !== 'React Hooks' &&
-                item !== 'CS50 AI' &&
-                item !== 'TypeScript Crash Course'
-            );
-            setSearchHistory(cleanedHistory);
-          }
-
-          if (typeof window !== 'undefined') {
-            setIsSidebarOpen(window.innerWidth >= 1024);
-          }
-
-          setIsHydrated(true);
-        }
-      } catch (e) {
-        console.warn('IndexedDB initial load note:', e);
-        if (!isCancelled) setIsHydrated(true);
-      }
-    };
-
-    hydrateFromIndexedDB();
-
-    return () => {
-      isCancelled = true;
-    };
-  }, []);
-
-  // Save changes to IndexedDB when user updates state
-  useEffect(() => {
-    if (!isHydrated) return;
-    setStoredItem('subscribedChannelIds', subscribedChannelIds);
-  }, [subscribedChannelIds, isHydrated]);
-
-  useEffect(() => {
-    if (!isHydrated) return;
-    setStoredItem('channels', channels);
-  }, [channels, isHydrated]);
-
-  useEffect(() => {
-    if (!isHydrated) return;
-    setStoredItem('likedVideoIds', likedVideoIds);
-  }, [likedVideoIds, isHydrated]);
-
-  useEffect(() => {
-    if (!isHydrated) return;
-    setStoredItem('dislikedVideoIds', dislikedVideoIds);
-  }, [dislikedVideoIds, isHydrated]);
-
-  useEffect(() => {
-    if (!isHydrated) return;
-    setStoredItem('watchLaterIds', watchLaterIds);
-  }, [watchLaterIds, isHydrated]);
-
-  useEffect(() => {
-    if (!isHydrated) return;
-    setStoredItem('historyVideoIds', historyVideoIds);
-  }, [historyVideoIds, isHydrated]);
-
-  useEffect(() => {
-    if (!isHydrated) return;
-    setStoredItem('savedVideosMap', savedVideosMap);
-  }, [savedVideosMap, isHydrated]);
-
-  useEffect(() => {
-    if (!isHydrated) return;
-    setStoredItem('isDarkMode', isDarkMode);
-  }, [isDarkMode, isHydrated]);
-
-  useEffect(() => {
-    if (!isHydrated) return;
-    setStoredItem('searchHistory', searchHistory);
-  }, [searchHistory, isHydrated]);
-
-  const addSearchHistory = useCallback((query: string) => {
-    const trimmed = query.trim();
-    if (!trimmed) return;
-    setSearchHistory((prev) => {
-      const filtered = prev.filter((item) => item.toLowerCase() !== trimmed.toLowerCase());
-      return [trimmed, ...filtered].slice(0, 20);
-    });
-  }, []);
-
-  const removeSearchHistory = useCallback((query: string) => {
-    setSearchHistory((prev) => prev.filter((item) => item.toLowerCase() !== query.toLowerCase()));
-  }, []);
-
-  const clearSearchHistory = useCallback(() => {
-    setSearchHistory([]);
-  }, []);
-
-  // Floating PiP Miniplayer states
+  // Floating Mini Player state
   const [isMiniPlayerDismissed, setIsMiniPlayerDismissed] = useState<boolean>(false);
   const [isPlayerPlaying, setIsPlayerPlaying] = useState<boolean>(true);
   const [playerCurrentTime, setPlayerCurrentTime] = useState<number>(0);
   const [playerDuration, setPlayerDuration] = useState<number>(0);
 
-  const dismissMiniPlayer = useCallback(() => {
-    setIsMiniPlayerDismissed(true);
-  }, []);
+  // Initialize sidebar behavior + URL ?view= query support (for PWA shortcuts!)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const behavior = themeCtx.appSettings.interface.sidebarBehavior;
+    if (behavior === 'expanded') {
+      setIsSidebarOpen(window.innerWidth >= 768);
+    } else if (behavior === 'collapsed') {
+      setIsSidebarOpen(false);
+    } else {
+      setIsSidebarOpen(window.innerWidth >= 1024);
+    }
 
+    const params = new URLSearchParams(window.location.search);
+    const viewParam = params.get('view') as PageView | null;
+    const validViews: PageView[] = [
+      'home',
+      'shorts',
+      'trending',
+      'subscriptions',
+      'library',
+      'history',
+      'watchLater',
+      'liked',
+      'playlists',
+      'settings',
+    ];
+    if (viewParam && validViews.includes(viewParam)) {
+      setCurrentView(viewParam);
+    }
+  }, [themeCtx.appSettings.interface.sidebarBehavior]);
+
+  const dismissMiniPlayer = useCallback(() => setIsMiniPlayerDismissed(true), []);
   const restoreWatchPage = useCallback(() => {
     setIsMiniPlayerDismissed(false);
     setCurrentView('watch');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+  const togglePlayerPlay = useCallback(() => setIsPlayerPlaying((p) => !p), []);
+  const toggleSidebar = useCallback(() => setIsSidebarOpen((p) => !p), []);
+  const clearVideoError = useCallback(() => setVideoError(null), []);
+
+  const openSettingsSection = useCallback((tab: SettingsTab) => {
+    setSettingsTab(tab);
+    setCurrentView('settings');
+    setActiveVideo((curr) => curr);
   }, []);
 
-  const togglePlayerPlay = useCallback(() => {
-    setIsPlayerPlaying((prev) => !prev);
-  }, []);
-
-  // Fetch real trending YouTube shorts
+  // Fetch trending shorts
   const fetchShorts = useCallback(async (query?: string, isAppend: boolean = false) => {
     try {
       const url = query && query.trim() ? `/api/youtube/shorts?q=${encodeURIComponent(query)}` : '/api/youtube/shorts';
@@ -442,174 +272,60 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const data = await res.json();
       if (Array.isArray(data.results) && data.results.length > 0) {
         setShorts((prev) => {
-          if (!isAppend || prev.length === 0) {
-            return data.results;
-          }
+          if (!isAppend || prev.length === 0) return data.results;
           const existingIds = new Set(prev.map((s) => s.id));
           const newItems = data.results.filter((r: Video) => !existingIds.has(r.id));
           return [...prev, ...newItems];
         });
       }
     } catch (e) {
-      console.log('Shorts fetch notice:', e);
+      console.warn('Shorts fetch notice:', e);
     }
   }, []);
 
-  // Load initial live shorts on mount
   useEffect(() => {
-    let isCancelled = false;
-
-    const loadLiveShorts = async () => {
-      try {
-        const res = await fetch('/api/youtube/shorts');
-        if (!res.ok || isCancelled) return;
-        const data = await res.json();
-        if (Array.isArray(data.results) && data.results.length > 0 && !isCancelled) {
+    let cancelled = false;
+    fetch('/api/youtube/shorts')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!cancelled && data && Array.isArray(data.results) && data.results.length > 0) {
           setShorts(data.results);
         }
-      } catch (e) {
-        console.log('Shorts initial fetch notice:', e);
-      }
-    };
-
-    loadLiveShorts();
-
+      })
+      .catch(() => {});
     return () => {
-      isCancelled = true;
+      cancelled = true;
     };
   }, []);
 
-  // SponsorBlock user preferences
-  const [sponsorBlockSettings, setSponsorBlockSettings] = useState<SponsorBlockSettings>(() => {
-    if (typeof window !== 'undefined') {
-      try {
-        const saved = localStorage.getItem('nexttube_sponsorblock_settings');
-        if (saved) {
-          const parsed = JSON.parse(saved);
-          return {
-            ...DEFAULT_SPONSORBLOCK_SETTINGS,
-            ...parsed,
-            categories: {
-              ...DEFAULT_SPONSORBLOCK_SETTINGS.categories,
-              ...(parsed.categories || {}),
-            },
-          };
-        }
-      } catch {}
-    }
-    return DEFAULT_SPONSORBLOCK_SETTINGS;
-  });
-
-  // Save SponsorBlock settings on update
-  const updateSponsorBlockSettings = useCallback((partial: Partial<SponsorBlockSettings>) => {
-    setSponsorBlockSettings((prev) => {
-      const next = { ...prev, ...partial };
-      if (typeof window !== 'undefined') {
-        try {
-          localStorage.setItem('nexttube_sponsorblock_settings', JSON.stringify(next));
-        } catch {}
-      }
-      return next;
-    });
-  }, []);
-
-  const toggleSponsorCategory = useCallback((category: SponsorCategory) => {
-    setSponsorBlockSettings((prev) => {
-      const next = {
-        ...prev,
-        categories: {
-          ...prev.categories,
-          [category]: !prev.categories[category],
-        },
-      };
-      if (typeof window !== 'undefined') {
-        try {
-          localStorage.setItem('nexttube_sponsorblock_settings', JSON.stringify(next));
-        } catch {}
-      }
-      return next;
-    });
-  }, []);
-
-  // DeArrow user preferences
-  const [deArrowSettings, setDeArrowSettings] = useState<DeArrowSettings>(() => {
-    if (typeof window !== 'undefined') {
-      try {
-        const saved = localStorage.getItem('nexttube_dearrow_settings');
-        if (saved) {
-          const parsed = JSON.parse(saved);
-          return {
-            ...DEFAULT_DEARROW_SETTINGS,
-            ...parsed,
-          };
-        }
-      } catch {}
-    }
-    return DEFAULT_DEARROW_SETTINGS;
-  });
-
-  // Save DeArrow settings on update
-  const updateDeArrowSettings = useCallback((partial: Partial<DeArrowSettings>) => {
-    setDeArrowSettings((prev) => {
-      const next = { ...prev, ...partial };
-      if (typeof window !== 'undefined') {
-        try {
-          localStorage.setItem('nexttube_dearrow_settings', JSON.stringify(next));
-        } catch {}
-      }
-      return next;
-    });
-  }, []);
-
-  const resetDeArrowSettings = useCallback(() => {
-    setDeArrowSettings(DEFAULT_DEARROW_SETTINGS);
-    if (typeof window !== 'undefined') {
-      try {
-        localStorage.setItem('nexttube_dearrow_settings', JSON.stringify(DEFAULT_DEARROW_SETTINGS));
-      } catch {}
-    }
-  }, []);
-
-  // Sync dark mode class with HTML element
-  useEffect(() => {
-    if (isDarkMode) {
-      document.documentElement.classList.add('dark');
-      try {
-        localStorage.setItem('nexttube_dark_mode', 'true');
-      } catch {}
-    } else {
-      document.documentElement.classList.remove('dark');
-      try {
-        localStorage.setItem('nexttube_dark_mode', 'false');
-      } catch {}
-    }
-  }, [isDarkMode]);
-
-  // Load and auto-update live YouTube recommendations for Home feed
+  // Fetch trending feed
   const fetchTrendingVideos = useCallback(async (isSilent = false, category?: string, forceRefresh = false) => {
     try {
       if (!isSilent) setIsLoadingVideos(true);
+      setVideoError(null);
       const catParam = category && category !== 'All' ? `&category=${encodeURIComponent(category)}` : '';
       const refreshParam = forceRefresh ? '&refresh=true' : '';
       const res = await fetch(`/api/youtube/trending?_t=${Date.now()}${catParam}${refreshParam}`);
-      if (!res.ok) return;
+      if (!res.ok) {
+        throw new Error(`Feed request returned ${res.status}`);
+      }
       const data = await res.json();
       if (Array.isArray(data.results) && data.results.length > 0) {
-        const freshTrending: Video[] = data.results as Video[];
+        const freshTrending = data.results as Video[];
         setVideos((prev) => {
-          // Keep user custom uploads
           const userUploads = prev.filter((v) => v.id.startsWith('v-') || v.id.startsWith('custom-'));
           return [...userUploads, ...freshTrending];
         });
       }
-    } catch (e) {
-      console.log('Daily trending sync notice:', e);
+    } catch {
+      if (!isSilent) {
+        setVideoError('Could not refresh the live feed. Showing cached or starter videos.');
+      }
     } finally {
       setIsLoadingVideos(false);
     }
   }, []);
 
-  // Load more recommendations for infinite scroll
   const loadMoreVideos = useCallback(async () => {
     if (isFetchingMore) return;
     setIsFetchingMore(true);
@@ -634,21 +350,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, [isFetchingMore, recommendationPage, selectedCategory]);
 
-  // Fetch fresh recommendations on mount and sync periodically (every 5 minutes)
   useEffect(() => {
     let isMounted = true;
     const timer = setTimeout(() => {
-      if (isMounted) {
-        fetchTrendingVideos(true, undefined, true);
-      }
+      if (isMounted) fetchTrendingVideos(true, undefined, true);
     }, 0);
-
     const interval = setInterval(() => {
-      if (isMounted) {
-        fetchTrendingVideos(true);
-      }
+      if (isMounted) fetchTrendingVideos(true);
     }, 5 * 60 * 1000);
-
     return () => {
       isMounted = false;
       clearTimeout(timer);
@@ -656,36 +365,31 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
   }, [fetchTrendingVideos]);
 
-  // Live YouTube search function
+  // Search
   const searchYouTube = useCallback(async (query: string): Promise<Video[]> => {
     if (!query.trim()) return [];
     setIsLoadingVideos(true);
-
+    setVideoError(null);
     try {
       const res = await fetch(`/api/youtube/search?q=${encodeURIComponent(query.trim())}`);
-      if (!res.ok) throw new Error('Search failed');
+      if (!res.ok) throw new Error('Search request failed');
       const data = await res.json();
       const results: Video[] = Array.isArray(data.results) ? data.results : [];
-
       setSearchResults(results);
-
-      // Merge into master video list so all actions (Watch, Like, History) seamlessly work
       setVideos((prev) => {
         const existingIds = new Set(prev.map((v) => v.id));
         const newItems = results.filter((r) => !existingIds.has(r.id));
         return [...prev, ...newItems];
       });
-
       return results;
-    } catch (err) {
-      console.error('Failed to perform YouTube search:', err);
+    } catch {
+      setVideoError('Search failed due to a network error. Please try again.');
       return [];
     } finally {
       setIsLoadingVideos(false);
     }
   }, []);
 
-  // Effect to automatically search YouTube whenever searchQuery changes
   const lastSearchedRef = useRef<string>('');
   useEffect(() => {
     const trimmed = searchQuery.trim();
@@ -694,38 +398,31 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       lastSearchedRef.current = '';
       return () => clearTimeout(resetTimer);
     }
-
     if (trimmed === lastSearchedRef.current) return;
     lastSearchedRef.current = trimmed;
-
-    // Immediately trigger loading state so skeletons show rather than temporary empty state
     setIsLoadingVideos(true);
-
     const timer = setTimeout(() => {
       searchYouTube(trimmed);
     }, 100);
-
     return () => clearTimeout(timer);
   }, [searchQuery, searchYouTube]);
 
-  // Effect to fetch real YouTube videos when a specific category is clicked if list is sparse
   const lastCategoryRef = useRef<string>('All');
   useEffect(() => {
     if (selectedCategory === 'All' || searchQuery.trim()) return;
     if (selectedCategory === lastCategoryRef.current) return;
     lastCategoryRef.current = selectedCategory;
-
     setIsLoadingVideos(true);
 
-    let targetQuery = `${selectedCategory} video terbaru`;
-    if (selectedCategory === '🔥 Rame & Viral' || selectedCategory.includes('Rame')) {
-      targetQuery = 'video viral yang lagi rame hari ini';
+    let targetQuery = `${selectedCategory} latest video`;
+    if (selectedCategory.includes('Viral') || selectedCategory.includes('Rame')) {
+      targetQuery = 'trending viral videos today';
     } else if (selectedCategory === 'TikTok Hits') {
       targetQuery = 'viral tiktok hits terbaru indonesia';
     } else if (selectedCategory === 'Trending') {
       targetQuery = 'trending youtube indonesia hari ini';
     } else if (selectedCategory === 'Live Replay') {
-      targetQuery = 'live stream replay viral';
+      targetQuery = 'live stream replay';
     }
 
     fetch(`/api/youtube/search?q=${encodeURIComponent(targetQuery)}&limit=16`)
@@ -739,361 +436,175 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           });
         }
       })
-      .catch((e) => console.log('Category auto-fill note:', e))
-      .finally(() => {
-        setIsLoadingVideos(false);
-      });
+      .catch(() => {})
+      .finally(() => setIsLoadingVideos(false));
   }, [selectedCategory, searchQuery]);
 
-  const signInDemoUser = () => {
-    setUser(DEFAULT_USER);
-    setIsLoginModalOpen(false);
-  };
+  const playVideoById = useCallback(
+    (id: string, fallbackVideo?: Video) => {
+      let found: Video | undefined =
+        libraryCtx.savedVideosMap[id] ||
+        videos.find((v) => v.id === id) ||
+        shorts.find((s) => s.id === id) ||
+        searchResults.find((v) => v.id === id);
 
-  const signOut = () => {
-    setUser(null);
-  };
-
-  const toggleSidebar = () => {
-    setIsSidebarOpen((prev) => !prev);
-  };
-
-  const toggleDarkMode = () => {
-    setIsDarkMode((prev) => !prev);
-  };
-
-  const playVideoById = (id: string, fallbackVideo?: Video) => {
-    // Search in savedVideosMap, videos, shorts, searchResults, or use provided fallback
-    let found: Video | undefined = savedVideosMap[id] || videos.find((v) => v.id === id);
-    if (!found) {
-      found = shorts.find((s) => s.id === id);
-    }
-    if (!found) {
-      found = searchResults.find((v) => v.id === id);
-    }
-    if (!found && fallbackVideo && fallbackVideo.id === id) {
-      found = fallbackVideo;
-      setVideos((prev) => [fallbackVideo, ...prev]);
-    }
-
-    if (!found && id.startsWith('yt-')) {
-      const ytId = id.replace(/^yt-/, '');
-      found = {
-        id,
-        youtubeId: ytId,
-        title: 'YouTube Video',
-        description: 'Watch video seamlessly on NextTube.',
-        channelTitle: 'YouTube Creator',
-        channelId: `c-${ytId}`,
-        channelAvatar: `https://picsum.photos/seed/${ytId}/100/100`,
-        subscriberCount: '100K',
-        verified: true,
-        thumbnailUrl: `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`,
-        views: 25000,
-        likes: 1200,
-        dislikes: 10,
-        uploadedAt: 'Recently',
-        duration: '10:00',
-        category: 'YouTube',
-        tags: ['YouTube', 'Video'],
-        commentsCount: 24,
-      };
-      setVideos((prev) => [found!, ...prev]);
-    }
-
-    if (found) {
-      if (activeVideo?.id !== id) {
-        setPlayerCurrentTime(0);
+      if (!found && fallbackVideo && fallbackVideo.id === id) {
+        found = fallbackVideo;
+        setVideos((prev) => [fallbackVideo, ...prev]);
       }
-      setActiveVideo(found);
-      setIsMiniPlayerDismissed(false);
-      setIsPlayerPlaying(true);
-      setCurrentView('watch');
-      
-      // Save video object to persistent map
-      setSavedVideosMap((prev) => ({
-        ...prev,
-        [id]: found!,
-      }));
 
-      // Add to history (newest first)
-      setHistoryVideoIds((prev) => {
-        const filtered = prev.filter((item) => item !== id);
-        return [id, ...filtered];
-      });
-      // Increment view count
-      setVideos((prev) =>
-        prev.map((v) => (v.id === id ? { ...v, views: v.views + 1 } : v))
-      );
-      // Scroll to top
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    }
-  };
+      if (!found && id.startsWith('yt-')) {
+        const ytId = id.replace(/^yt-/, '');
+        found = {
+          id,
+          youtubeId: ytId,
+          title: 'YouTube Video',
+          description: '',
+          channelTitle: 'YouTube Creator',
+          channelId: `c-${ytId}`,
+          channelAvatar: '',
+          subscriberCount: '',
+          verified: false,
+          thumbnailUrl: `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`,
+          views: 0,
+          likes: 0,
+          dislikes: 0,
+          uploadedAt: '',
+          duration: '',
+          category: 'YouTube',
+          tags: [],
+          commentsCount: 0,
+        };
+        setVideos((prev) => [found!, ...prev]);
+      }
 
-  const playDirectYouTubeVideo = async (input: string) => {
-    if (!input.trim()) return;
-    setIsLoadingVideos(true);
-    try {
-      const res = await fetch(`/api/youtube/search?q=${encodeURIComponent(input.trim())}`);
-      const data = await res.json();
-      if (Array.isArray(data.results) && data.results.length > 0) {
-        const targetVideo = data.results[0];
-        setVideos((prev) => {
-          const exists = prev.some((v) => v.id === targetVideo.id);
-          return exists ? prev : [targetVideo, ...prev];
-        });
-        if (activeVideo?.id !== targetVideo.id) {
-          setPlayerCurrentTime(0);
-        }
-        setActiveVideo(targetVideo);
+      if (found) {
+        if (activeVideo?.id !== id) setPlayerCurrentTime(0);
+        setPreviousView(currentView === 'watch' ? previousView : currentView);
+        setActiveVideo(found);
         setIsMiniPlayerDismissed(false);
         setIsPlayerPlaying(true);
         setCurrentView('watch');
-        setHistoryVideoIds((prev) => [targetVideo.id, ...prev.filter((id) => id !== targetVideo.id)]);
+        libraryCtx.recordHistoryItem(found);
+        if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' });
       }
-    } catch (e) {
-      console.error('Failed to play direct YouTube link:', e);
-    } finally {
-      setIsLoadingVideos(false);
-    }
-  };
+    },
+    [libraryCtx, videos, shorts, searchResults, activeVideo?.id, currentView, previousView]
+  );
 
-  const addNewVideo = (
-    newVid: Omit<Video, 'id' | 'views' | 'likes' | 'dislikes' | 'uploadedAt' | 'commentsCount'>
-  ) => {
-    const newVideoItem: Video = {
-      ...newVid,
-      id: `v-${Date.now()}`,
-      views: 1,
-      likes: 1,
-      dislikes: 0,
-      uploadedAt: 'Just now',
-      commentsCount: 0,
-    };
-    setVideos((prev) => [newVideoItem, ...prev]);
-    setIsUploadModalOpen(false);
-  };
-
-  const toggleSubscribe = (channelId: string) => {
-    if (!channelId) return;
-
-    let willBeSubscribed = false;
-
-    setSubscribedChannelIds((prev) => {
-      const exists = prev.includes(channelId);
-      willBeSubscribed = !exists;
-      const next = exists ? prev.filter((id) => id !== channelId) : [...prev, channelId];
-      if (typeof window !== 'undefined') {
-        try {
-          localStorage.setItem('nexttube_subscribedChannelIds', JSON.stringify(next));
-          localStorage.setItem('nexttube_subscriptions', JSON.stringify(next));
-        } catch {}
+  const playDirectYouTubeVideo = useCallback(
+    async (input: string) => {
+      if (!input.trim()) return;
+      setIsLoadingVideos(true);
+      try {
+        const res = await fetch(`/api/youtube/search?q=${encodeURIComponent(input.trim())}`);
+        const data = await res.json();
+        if (Array.isArray(data.results) && data.results.length > 0) {
+          const targetVideo = data.results[0] as Video;
+          setVideos((prev) => (prev.some((v) => v.id === targetVideo.id) ? prev : [targetVideo, ...prev]));
+          if (activeVideo?.id !== targetVideo.id) setPlayerCurrentTime(0);
+          setActiveVideo(targetVideo);
+          setIsMiniPlayerDismissed(false);
+          setIsPlayerPlaying(true);
+          setCurrentView('watch');
+          libraryCtx.recordHistoryItem(targetVideo);
+        }
+      } catch (e) {
+        console.error('Failed to play direct YouTube link:', e);
+      } finally {
+        setIsLoadingVideos(false);
       }
-      setStoredItem('subscribedChannelIds', next);
-      return next;
-    });
+    },
+    [activeVideo?.id, libraryCtx]
+  );
 
-    setChannels((prev) => {
-      const existingIndex = prev.findIndex(
-        (c) => c.id === channelId || c.title.toLowerCase() === channelId.toLowerCase()
-      );
+  const addNewVideo = useCallback(
+    (newVid: Omit<Video, 'id' | 'views' | 'likes' | 'dislikes' | 'uploadedAt' | 'commentsCount'>) => {
+      const newVideoItem: Video = {
+        ...newVid,
+        id: `v-${Date.now()}`,
+        views: 0,
+        likes: 0,
+        dislikes: 0,
+        uploadedAt: 'Just now',
+        commentsCount: 0,
+      };
+      setVideos((prev) => [newVideoItem, ...prev]);
+      libraryCtx.cacheSavedVideo(newVideoItem);
+      setIsUploadModalOpen(false);
+    },
+    [libraryCtx]
+  );
 
-      let nextChannels: Channel[];
-      if (existingIndex >= 0) {
-        nextChannels = prev.map((c, i) =>
-          i === existingIndex ? { ...c, isSubscribed: !c.isSubscribed } : c
-        );
-      } else {
-        // Find matching video or active context to synthesize channel
-        const matchingVideo =
-          videos.find((v) => v.channelId === channelId || v.channelTitle.toLowerCase() === channelId.toLowerCase()) ||
-          (activeVideo && (activeVideo.channelId === channelId || activeVideo.channelTitle.toLowerCase() === channelId.toLowerCase()) ? activeVideo : null);
+  const toggleSubscribe = useCallback(
+    (channelId: string) => {
+      const matchingVideo =
+        videos.find((v) => v.channelId === channelId || v.channelTitle.toLowerCase() === channelId.toLowerCase()) ||
+        (activeVideo &&
+        (activeVideo.channelId === channelId || activeVideo.channelTitle.toLowerCase() === channelId.toLowerCase())
+          ? activeVideo
+          : null);
+      libraryCtx.toggleSubscribe(channelId, matchingVideo);
+      setActiveChannel((prev) => {
+        if (prev && (prev.id === channelId || prev.title.toLowerCase() === channelId.toLowerCase())) {
+          return { ...prev, isSubscribed: !prev.isSubscribed };
+        }
+        return prev;
+      });
+    },
+    [videos, activeVideo, libraryCtx]
+  );
 
-        const cleanTitle = matchingVideo?.channelTitle || channelId.replace(/^c-/, '');
-        const newChannel: Channel = {
-          id: channelId,
-          title: cleanTitle,
-          avatar:
-            matchingVideo?.channelAvatar ||
-            `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(cleanTitle)}&backgroundColor=e11d48,2563eb,d97706`,
-          banner: '',
-          handle: `@${cleanTitle.replace(/\s+/g, '').toLowerCase()}`,
-          subscribers: matchingVideo?.subscriberCount || '',
-          verified: matchingVideo?.verified ?? true,
-          isSubscribed: true,
-          videosCount: 0,
-          description: '',
-          joinedDate: 'Bergabung di YouTube',
-          viewsCount: '',
-        };
-        nextChannels = [newChannel, ...prev];
-
-        // Background live fetch for real YouTube subscribers and banner
-        fetch(`/api/youtube/channel?q=${encodeURIComponent(cleanTitle || channelId)}`)
-          .then((res) => res.json())
-          .then((data) => {
-            if (data?.channel) {
-              setChannels((curr) => {
-                const idx = curr.findIndex((item) => item.id === channelId || item.id === data.channel.id || item.title.toLowerCase() === data.channel.title.toLowerCase());
-                if (idx >= 0) {
-                  const updated = [...curr];
-                  updated[idx] = {
-                    ...updated[idx],
-                    ...data.channel,
-                    isSubscribed: true,
-                  };
-                  return updated;
-                }
-                return [{ ...data.channel, isSubscribed: true }, ...curr];
-              });
-            }
-          })
-          .catch(() => {});
-      }
-
-      setStoredItem('channels', nextChannels);
-      return nextChannels;
-    });
-
-    setActiveChannel((prev) => {
-      if (prev && (prev.id === channelId || prev.title.toLowerCase() === channelId.toLowerCase())) {
-        return { ...prev, isSubscribed: !prev.isSubscribed };
-      }
-      return prev;
-    });
-  };
-
-  const toggleLikeVideo = (videoId: string, videoObj?: Video) => {
-    const isLiked = likedVideoIds.includes(videoId);
-    if (isLiked) {
-      setLikedVideoIds((prev) => prev.filter((id) => id !== videoId));
-      setVideos((prev) =>
-        prev.map((v) => (v.id === videoId ? { ...v, likes: Math.max(0, v.likes - 1) } : v))
-      );
-    } else {
-      setLikedVideoIds((prev) => [videoId, ...prev.filter((id) => id !== videoId)]);
-      setDislikedVideoIds((prev) => prev.filter((id) => id !== videoId));
-      setVideos((prev) =>
-        prev.map((v) => (v.id === videoId ? { ...v, likes: v.likes + 1 } : v))
-      );
-
-      // Save video object to persistent map
+  const toggleLikeVideo = useCallback(
+    (videoId: string, videoObj?: Video) => {
       const target =
         videoObj ||
-        (activeVideo && activeVideo.id === videoId ? activeVideo : null) ||
+        (activeVideo && activeVideo.id === videoId ? activeVideo : undefined) ||
         videos.find((v) => v.id === videoId) ||
         shorts.find((s) => s.id === videoId) ||
         searchResults.find((s) => s.id === videoId) ||
-        savedVideosMap[videoId];
+        libraryCtx.savedVideosMap[videoId];
+      libraryCtx.toggleLikeVideo(videoId, target);
+    },
+    [activeVideo, videos, shorts, searchResults, libraryCtx]
+  );
 
-      if (target) {
-        setSavedVideosMap((prev) => ({ ...prev, [videoId]: target }));
-      }
-    }
-  };
+  const toggleWatchLater = useCallback(
+    (videoId: string, videoObj?: Video) => {
+      const target =
+        videoObj ||
+        (activeVideo && activeVideo.id === videoId ? activeVideo : undefined) ||
+        videos.find((v) => v.id === videoId) ||
+        shorts.find((s) => s.id === videoId) ||
+        searchResults.find((s) => s.id === videoId) ||
+        libraryCtx.savedVideosMap[videoId];
+      libraryCtx.toggleWatchLater(videoId, target);
+    },
+    [activeVideo, videos, shorts, searchResults, libraryCtx]
+  );
 
-  const toggleDislikeVideo = (videoId: string) => {
-    const isDisliked = dislikedVideoIds.includes(videoId);
-    if (isDisliked) {
-      setDislikedVideoIds((prev) => prev.filter((id) => id !== videoId));
-    } else {
-      setDislikedVideoIds((prev) => [...prev, videoId]);
-      setLikedVideoIds((prev) => prev.filter((id) => id !== videoId));
-    }
-  };
-
-  const toggleWatchLater = (videoId: string, videoObj?: Video) => {
-    setWatchLaterIds((prev) => {
-      if (prev.includes(videoId)) {
-        return prev.filter((id) => id !== videoId);
-      }
-      return [videoId, ...prev.filter((id) => id !== videoId)];
-    });
-
-    const target =
-      videoObj ||
-      (activeVideo && activeVideo.id === videoId ? activeVideo : null) ||
-      videos.find((v) => v.id === videoId) ||
-      shorts.find((s) => s.id === videoId) ||
-      searchResults.find((s) => s.id === videoId) ||
-      savedVideosMap[videoId];
-
-    if (target) {
-      setSavedVideosMap((prev) => ({ ...prev, [videoId]: target }));
-    }
-  };
-
-  const removeWatchLater = (videoId: string) => {
-    setWatchLaterIds((prev) => prev.filter((id) => id !== videoId));
-  };
-
-  const removeHistoryItem = (videoId: string) => {
-    setHistoryVideoIds((prev) => prev.filter((id) => id !== videoId));
-  };
-
-  const clearHistory = () => {
-    setHistoryVideoIds([]);
-  };
-
-  const addComment = (videoId: string, text: string) => {
-    if (!text.trim()) return;
-    const newComment: Comment = {
-      id: `comm-${Date.now()}`,
-      videoId,
-      authorName: user?.name || 'Guest User',
-      authorAvatar: user?.avatar || '/friends/saddam.jpg',
-      text: text.trim(),
-      likes: 0,
-      createdAt: 'Just now',
-    };
-
-    setComments((prev) => ({
-      ...prev,
-      [videoId]: [newComment, ...(prev[videoId] || [])],
-    }));
-
-    setVideos((prev) =>
-      prev.map((v) => (v.id === videoId ? { ...v, commentsCount: v.commentsCount + 1 } : v))
-    );
-  };
-
-  const toggleCommentLike = (videoId: string, commentId: string) => {
-    setComments((prev) => {
-      const vidComments = prev[videoId] || [];
-      const updated = vidComments.map((c) => {
-        if (c.id === commentId) {
-          const isLiked = c.isLiked;
-          return {
-            ...c,
-            isLiked: !isLiked,
-            likes: isLiked ? c.likes - 1 : c.likes + 1,
-          };
-        }
-        return c;
+  const addComment = useCallback(
+    (videoId: string, text: string) => {
+      libraryCtx.addComment(videoId, text, {
+        name: profileCtx.user?.name || 'Local Viewer',
+        avatar: profileCtx.user?.avatar || '/friends/saddam.jpg',
       });
-      return { ...prev, [videoId]: updated };
-    });
-  };
+    },
+    [libraryCtx, profileCtx.user]
+  );
 
-  const updateChannelInState = useCallback((updated: Channel) => {
-    if (!updated || !updated.id) return;
-    setChannels((prev) => {
-      const index = prev.findIndex((c) => c.id === updated.id || c.title.toLowerCase() === updated.title.toLowerCase());
-      if (index >= 0) {
-        const next = [...prev];
-        next[index] = { ...next[index], ...updated };
-        return next;
-      }
-      return [updated, ...prev];
-    });
-
-    setActiveChannel((prev) => {
-      if (prev && (prev.id === updated.id || prev.title.toLowerCase() === updated.title.toLowerCase())) {
-        return { ...prev, ...updated };
-      }
-      return prev;
-    });
-  }, []);
+  const updateChannelInState = useCallback(
+    (updated: Channel) => {
+      libraryCtx.updateChannelInState(updated);
+      setActiveChannel((prev) => {
+        if (prev && (prev.id === updated.id || prev.title.toLowerCase() === updated.title.toLowerCase())) {
+          return { ...prev, ...updated };
+        }
+        return prev;
+      });
+    },
+    [libraryCtx]
+  );
 
   const openChannel = useCallback(
     (
@@ -1108,9 +619,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       } else {
         const titleOrId = String(channelOrTitle).trim();
         const candidateId = channelId || (titleOrId.startsWith('c-') || titleOrId.startsWith('UC') ? titleOrId : '');
-        
+
         matchedChannel =
-          channels.find(
+          libraryCtx.channels.find(
             (c) =>
               (candidateId && c.id === candidateId) ||
               c.id === titleOrId ||
@@ -1123,50 +634,46 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           const cleanTitle = titleOrId.replace(/^c-/, '');
           const finalHandle = handle || `@${cleanTitle.replace(/\s+/g, '').toLowerCase()}`;
           const finalId = channelId || `c-${cleanTitle.replace(/\s+/g, '-').toLowerCase()}`;
-
-          // Find if we have subscriber info from an existing video
           const matchingVideo =
             videos.find((v) => v.channelId === finalId || v.channelTitle.toLowerCase() === cleanTitle.toLowerCase()) ||
-            (activeVideo && (activeVideo.channelId === finalId || activeVideo.channelTitle.toLowerCase() === cleanTitle.toLowerCase()) ? activeVideo : null);
-          
+            (activeVideo &&
+            (activeVideo.channelId === finalId || activeVideo.channelTitle.toLowerCase() === cleanTitle.toLowerCase())
+              ? activeVideo
+              : null);
+
           matchedChannel = {
             id: finalId,
             title: cleanTitle,
-            avatar:
-              fallbackAvatar ||
-              matchingVideo?.channelAvatar ||
-              `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(cleanTitle)}&backgroundColor=e11d48,2563eb,d97706`,
+            avatar: fallbackAvatar || matchingVideo?.channelAvatar || '',
             banner: '',
             handle: finalHandle,
             subscribers: matchingVideo?.subscriberCount || '',
-            verified: matchingVideo?.verified ?? true,
-            isSubscribed: subscribedChannelIds.includes(finalId),
+            verified: matchingVideo?.verified ?? false,
+            isSubscribed: libraryCtx.subscribedChannelIds.includes(finalId),
             videosCount: 0,
             description: '',
-            joinedDate: 'Bergabung di YouTube',
+            joinedDate: '',
             viewsCount: '',
           };
-          setChannels((prev) => [matchedChannel!, ...prev]);
+          libraryCtx.setChannels((prev) => [matchedChannel!, ...prev]);
         }
       }
 
-      // Sync subscribed state with subscribedChannelIds
       if (matchedChannel) {
         matchedChannel = {
           ...matchedChannel,
-          isSubscribed: subscribedChannelIds.includes(matchedChannel.id),
+          isSubscribed: libraryCtx.subscribedChannelIds.includes(matchedChannel.id),
         };
 
-        // Proactively fetch live YouTube channel details in background
         const query = matchedChannel.handle || matchedChannel.title || matchedChannel.id;
         fetch(`/api/youtube/channel?q=${encodeURIComponent(query)}`)
           .then((res) => res.json())
           .then((data) => {
             if (data?.channel) {
               const liveChannel: Channel = {
-                ...matchedChannel,
+                ...matchedChannel!,
                 ...data.channel,
-                isSubscribed: subscribedChannelIds.includes(matchedChannel!.id),
+                isSubscribed: libraryCtx.subscribedChannelIds.includes(matchedChannel!.id),
               };
               updateChannelInState(liveChannel);
             }
@@ -1177,9 +684,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setActiveChannel(matchedChannel);
       setPreviousView(currentView);
       setCurrentView('channel');
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' });
     },
-    [channels, currentView, subscribedChannelIds, videos, activeVideo, updateChannelInState]
+    [libraryCtx, currentView, videos, activeVideo, updateChannelInState]
   );
 
   const minimizeWatchToPopUp = useCallback(() => {
@@ -1189,81 +696,125 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, [currentView, previousView]);
 
-  // Compute dynamic notifications from subscribed channels
+  // Notifications from subscribed channels
   const notifications: NotificationItem[] = useMemo(() => {
-    if (subscribedChannelIds.length === 0) {
-      return [];
-    }
-
-    const allContent = [...videos, ...shorts, ...Object.values(savedVideosMap)];
+    if (libraryCtx.subscribedChannelIds.length === 0) return [];
+    const allContent = [...videos, ...shorts, ...Object.values(libraryCtx.savedVideosMap)];
     const subscribedContent = allContent.filter((item) => {
       if (!item || !item.id) return false;
       const notifId = `notif-${item.id}`;
-      if (dismissedNotificationIds.includes(notifId) || dismissedNotificationIds.includes(item.id)) {
-        return false;
-      }
+      if (dismissedNotificationIds.includes(notifId) || dismissedNotificationIds.includes(item.id)) return false;
       const chId = item.channelId;
       const chTitle = item.channelTitle?.toLowerCase();
-      return subscribedChannelIds.some(
+      return libraryCtx.subscribedChannelIds.some(
         (subId) => subId === chId || (chTitle && subId.toLowerCase() === chTitle)
       );
     });
 
     const readSet = new Set(readNotificationIds);
-
     return subscribedContent.slice(0, 25).map((item) => {
       const isVT = item.duration === 'Shorts' || item.category === 'Shorts' || item.tags?.includes('Shorts');
       const notifId = `notif-${item.id}`;
       return {
         id: notifId,
-        title: isVT
-          ? `${item.channelTitle} mengupload VT (Shorts) baru: "${item.title}"`
-          : `${item.channelTitle} mengupload video baru: "${item.title}"`,
+        title: `${item.channelTitle} uploaded: "${item.title}"`,
         channelName: item.channelTitle,
         channelAvatar: item.channelAvatar,
         channelId: item.channelId,
-        timeAgo: item.uploadedAt || 'Baru saja',
+        timeAgo: item.uploadedAt || 'Recently',
         thumbnail: item.thumbnailUrl,
         isRead: readSet.has(notifId) || readSet.has(item.id),
         videoId: item.id,
         type: isVT ? ('shorts' as const) : ('video' as const),
       };
     });
-  }, [subscribedChannelIds, videos, shorts, savedVideosMap, readNotificationIds, dismissedNotificationIds]);
+  }, [libraryCtx.subscribedChannelIds, videos, shorts, libraryCtx.savedVideosMap, readNotificationIds, dismissedNotificationIds]);
 
   const unreadNotificationCount = notifications.filter((n) => !n.isRead).length;
-
   const markNotificationsAsRead = useCallback(() => {
-    setReadNotificationIds((prev) => {
-      const currentIds = notifications.map((n) => n.id);
-      return Array.from(new Set([...prev, ...currentIds]));
-    });
+    setReadNotificationIds((prev) => Array.from(new Set([...prev, ...notifications.map((n) => n.id)])));
   }, [notifications]);
-
   const markNotificationAsRead = useCallback((id: string) => {
     setReadNotificationIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
   }, []);
-
   const removeNotification = useCallback((id: string) => {
     setDismissedNotificationIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
   }, []);
-
   const clearAllNotifications = useCallback(() => {
-    setDismissedNotificationIds((prev) => {
-      const currentIds = notifications.map((n) => n.id);
-      return Array.from(new Set([...prev, ...currentIds]));
-    });
+    setDismissedNotificationIds((prev) => Array.from(new Set([...prev, ...notifications.map((n) => n.id)])));
   }, [notifications]);
+
+  // Export & Import JSON safely
+  const exportAllUserData = useCallback(() => {
+    const payload = {
+      schemaVersion: 2,
+      exportedAt: new Date().toISOString(),
+      profile: profileCtx.user,
+      profiles: profileCtx.profiles,
+      settings: themeCtx.appSettings,
+      sponsorBlock: themeCtx.sponsorBlockSettings,
+      deArrow: themeCtx.deArrowSettings,
+      subscribedChannelIds: libraryCtx.subscribedChannelIds,
+      likedVideoIds: libraryCtx.likedVideoIds,
+      watchLaterIds: libraryCtx.watchLaterIds,
+      historyVideoIds: libraryCtx.historyVideoIds,
+      playlists: libraryCtx.playlists,
+      savedVideosMap: libraryCtx.savedVideosMap,
+    };
+    return JSON.stringify(payload, null, 2);
+  }, [profileCtx, themeCtx, libraryCtx]);
+
+  const importAllUserData = useCallback(
+    (jsonText: string): { ok: boolean; error?: string } => {
+      const validation = validateImportPayload(jsonText);
+      if (!validation.ok) return { ok: false, error: validation.error };
+      const data = validation.data;
+      if (data.profile || data.profiles) profileCtx.replaceProfiles(data.profile || null, data.profiles);
+      if (data.settings) themeCtx.replaceAppSettings(data.settings);
+      if (data.sponsorBlock) themeCtx.updateSponsorBlockSettings(data.sponsorBlock);
+      if (data.deArrow) themeCtx.updateDeArrowSettings(data.deArrow);
+      if (data.subscribedChannelIds) libraryCtx.setSubscribedChannelIds(data.subscribedChannelIds);
+      if (data.likedVideoIds) libraryCtx.setLikedVideoIds(data.likedVideoIds);
+      if (data.watchLaterIds) libraryCtx.setWatchLaterIds(data.watchLaterIds);
+      if (data.historyVideoIds) libraryCtx.setHistoryVideoIds(data.historyVideoIds);
+      if (data.playlists) libraryCtx.setPlaylists(data.playlists);
+      if (data.savedVideosMap) {
+        libraryCtx.setSavedVideosMap((prev) => ({ ...prev, ...data.savedVideosMap }));
+      }
+      return { ok: true };
+    },
+    [profileCtx, themeCtx, libraryCtx]
+  );
+
+  const clearAllLocalData = useCallback(() => {
+    libraryCtx.clearAllLibraryData();
+    themeCtx.resetAllSettings();
+    profileCtx.resetLocalProfile();
+    if (typeof window !== 'undefined') {
+      try {
+        Object.keys(localStorage)
+          .filter((k) => k.startsWith('nexttube_'))
+          .forEach((k) => localStorage.removeItem(k));
+      } catch {}
+    }
+  }, [libraryCtx, themeCtx, profileCtx]);
 
   return (
     <AppContext.Provider
       value={{
-        user,
-        setUser,
-        signInDemoUser,
-        signOut,
-        isLoginModalOpen,
-        setIsLoginModalOpen,
+        user: profileCtx.user,
+        setUser: profileCtx.setUser,
+        profiles: profileCtx.profiles,
+        createLocalProfile: profileCtx.createLocalProfile,
+        updateLocalProfile: profileCtx.updateLocalProfile,
+        switchLocalProfile: profileCtx.switchLocalProfile,
+        deleteLocalProfile: profileCtx.deleteLocalProfile,
+        resetLocalProfile: profileCtx.resetLocalProfile,
+        signInDemoUser: profileCtx.signInDemoUser,
+        signOut: profileCtx.signOut,
+        isLoginModalOpen: profileCtx.isLoginModalOpen,
+        setIsLoginModalOpen: profileCtx.setIsLoginModalOpen,
+
         videos,
         shorts,
         fetchShorts,
@@ -1274,6 +825,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         playDirectYouTubeVideo,
         addNewVideo,
         searchYouTube,
+        videoError,
+        clearVideoError,
+
         isMiniPlayerDismissed,
         dismissMiniPlayer,
         restoreWatchPage,
@@ -1284,46 +838,89 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setPlayerCurrentTime,
         playerDuration,
         setPlayerDuration,
+        isTheaterMode: themeCtx.isTheaterMode,
+        setIsTheaterMode: themeCtx.setIsTheaterMode,
+        toggleTheaterMode: themeCtx.toggleTheaterMode,
+
+        themeMode: themeCtx.themeMode,
+        setThemeMode: themeCtx.setThemeMode,
+        appSettings: themeCtx.appSettings,
+        updateAppearanceSettings: themeCtx.updateAppearanceSettings,
+        updatePlaybackSettings: themeCtx.updatePlaybackSettings,
+        updateInterfaceSettings: themeCtx.updateInterfaceSettings,
+        resetAllSettings: themeCtx.resetAllSettings,
+        sponsorBlockSettings: themeCtx.sponsorBlockSettings,
+        setSponsorBlockSettings: themeCtx.setSponsorBlockSettings,
+        updateSponsorBlockSettings: themeCtx.updateSponsorBlockSettings,
+        toggleSponsorCategory: themeCtx.toggleSponsorCategory,
+        deArrowSettings: themeCtx.deArrowSettings,
+        setDeArrowSettings: themeCtx.setDeArrowSettings,
+        updateDeArrowSettings: themeCtx.updateDeArrowSettings,
+        resetDeArrowSettings: themeCtx.resetDeArrowSettings,
+
         currentView,
         setCurrentView,
         previousView,
         setPreviousView,
+        settingsTab,
+        setSettingsTab,
+        openSettingsSection,
+
         activeChannel,
         setActiveChannel,
         openChannel,
         updateChannelInState,
         minimizeWatchToPopUp,
+
         selectedCategory,
         setSelectedCategory,
         searchQuery,
         setSearchQuery,
-        searchHistory,
-        addSearchHistory,
-        removeSearchHistory,
-        clearSearchHistory,
-        channels,
-        subscribedChannelIds,
+        searchHistory: libraryCtx.searchHistory,
+        addSearchHistory: libraryCtx.addSearchHistory,
+        removeSearchHistory: libraryCtx.removeSearchHistory,
+        clearSearchHistory: libraryCtx.clearSearchHistory,
+
+        channels: libraryCtx.channels,
+        subscribedChannelIds: libraryCtx.subscribedChannelIds,
         toggleSubscribe,
-        likedVideoIds,
-        dislikedVideoIds,
+        likedVideoIds: libraryCtx.likedVideoIds,
+        dislikedVideoIds: libraryCtx.dislikedVideoIds,
         toggleLikeVideo,
-        toggleDislikeVideo,
-        watchLaterIds,
+        toggleDislikeVideo: libraryCtx.toggleDislikeVideo,
+        watchLaterIds: libraryCtx.watchLaterIds,
         toggleWatchLater,
-        removeWatchLater,
-        historyVideoIds,
-        removeHistoryItem,
-        clearHistory,
-        savedVideosMap,
-        comments,
+        removeWatchLater: libraryCtx.removeWatchLater,
+        historyVideoIds: libraryCtx.historyVideoIds,
+        removeHistoryItem: libraryCtx.removeHistoryItem,
+        clearHistory: libraryCtx.clearHistory,
+        playlists: libraryCtx.playlists,
+        createPlaylist: libraryCtx.createPlaylist,
+        renamePlaylist: libraryCtx.renamePlaylist,
+        deletePlaylist: libraryCtx.deletePlaylist,
+        addVideoToPlaylist: libraryCtx.addVideoToPlaylist,
+        removeVideoFromPlaylist: libraryCtx.removeVideoFromPlaylist,
+        playlistModalVideo: libraryCtx.playlistModalVideo,
+        setPlaylistModalVideo: libraryCtx.setPlaylistModalVideo,
+        hiddenVideoIds: libraryCtx.hiddenVideoIds,
+        hideVideo: libraryCtx.hideVideo,
+        unhideAllVideos: libraryCtx.unhideAllVideos,
+        savedVideosMap: libraryCtx.savedVideosMap,
+
+        exportAllUserData,
+        importAllUserData,
+        clearAllLocalData,
+
+        comments: libraryCtx.comments,
         addComment,
-        toggleCommentLike,
+        toggleCommentLike: libraryCtx.toggleCommentLike,
+
         isSidebarOpen,
         setIsSidebarOpen,
         toggleSidebar,
-        isDarkMode,
-        setIsDarkMode,
-        toggleDarkMode,
+        isDarkMode: themeCtx.isDarkMode,
+        setIsDarkMode: themeCtx.setIsDarkMode,
+        toggleDarkMode: themeCtx.toggleDarkMode,
         isVoiceModalOpen,
         setIsVoiceModalOpen,
         isMobileSearchOpen,
@@ -1337,24 +934,29 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         isFetchingMore,
         shareModalVideo,
         setShareModalVideo,
+
         notifications,
         unreadNotificationCount,
         markNotificationsAsRead,
         markNotificationAsRead,
         removeNotification,
         clearAllNotifications,
-        sponsorBlockSettings,
-        setSponsorBlockSettings,
-        updateSponsorBlockSettings,
-        toggleSponsorCategory,
-        deArrowSettings,
-        setDeArrowSettings,
-        updateDeArrowSettings,
-        resetDeArrowSettings,
       }}
     >
       {children}
     </AppContext.Provider>
+  );
+};
+
+export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  return (
+    <ThemeSettingsProvider>
+      <ProfileProvider>
+        <LibraryProvider>
+          <AppInnerProvider>{children}</AppInnerProvider>
+        </LibraryProvider>
+      </ProfileProvider>
+    </ThemeSettingsProvider>
   );
 };
 

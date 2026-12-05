@@ -1,32 +1,35 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect } from 'react';
 import {
   Home,
   Flame,
   Tv,
-  Settings,
   History,
   Clock,
-  ThumbsUp,
+  Heart,
   Compass,
-  Radio,
-  Lightbulb,
-  Video,
-  ChevronRight,
-  Code2,
+  ListVideo,
+  FolderHeart,
+  Palette,
+  PlayCircle,
+  Shield,
+  Info,
   X,
   Download,
 } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
-import { PageView } from '@/types';
+import { PageView, SettingsTab } from '@/types';
 import { NextTubeLogo } from '@/components/Navbar/NextTubeLogo';
 import { ShortsIcon } from '@/components/Icons/ShortsIcon';
+import { ChannelAvatar } from '@/components/common';
+import { usePWAInstall } from '@/hooks/usePWAInstall';
 
 export const Sidebar: React.FC = () => {
   const {
     isSidebarOpen,
     toggleSidebar,
+    setIsSidebarOpen,
     currentView,
     setCurrentView,
     activeVideo,
@@ -34,238 +37,293 @@ export const Sidebar: React.FC = () => {
     likedVideoIds,
     watchLaterIds,
     historyVideoIds,
+    playlists,
     setSelectedCategory,
     setSearchQuery,
     channels,
     subscribedChannelIds,
     openChannel,
+    settingsTab,
+    openSettingsSection,
   } = useApp();
+
+  const { isStandalone, openInstallGuide } = usePWAInstall();
+
+  // Close mobile drawer on Escape
+  useEffect(() => {
+    if (!isSidebarOpen) return;
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && window.innerWidth < 768) {
+        setIsSidebarOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleEsc);
+    return () => window.removeEventListener('keydown', handleEsc);
+  }, [isSidebarOpen, setIsSidebarOpen]);
 
   const handleNavClick = (view: PageView, category?: string) => {
     setCurrentView(view);
+    if (view !== 'watch') {
+      setActiveVideo(null);
+    }
     if (category) {
       setSelectedCategory(category);
     } else if (view === 'home') {
       setSelectedCategory('All');
       setSearchQuery('');
     }
+    if (typeof window !== 'undefined' && window.innerWidth < 768) {
+      setIsSidebarOpen(false);
+    }
   };
 
+  const handleSettingsNav = (tab: SettingsTab) => {
+    openSettingsSection(tab);
+    if (typeof window !== 'undefined' && window.innerWidth < 768) {
+      setIsSidebarOpen(false);
+    }
+  };
+
+  const subscribedChannels = subscribedChannelIds
+    .map((id) => channels.find((c) => c.id === id || c.title.toLowerCase() === id.toLowerCase()))
+    .filter((c): c is NonNullable<typeof c> => Boolean(c));
+
+  const navButtonClass = (active: boolean) =>
+    `w-full flex items-center justify-between gap-3 px-3 py-2 rounded-xl text-sm transition-colors cursor-pointer ${
+      active
+        ? 'bg-[var(--bg-active)] text-[var(--text-primary)] font-semibold'
+        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] font-medium'
+    }`;
+
   const sidebarContent = (
-    <>
-      {/* SECTION 1: MAIN NAVIGATION */}
-      <div className="space-y-1 pb-3 border-b border-gray-200 dark:border-[#272727]">
+    <nav aria-label="Main navigation" className="space-y-4">
+      {/* HOME */}
+      <div className="space-y-0.5 pb-3 border-b border-[var(--border-default)]">
+        <p className="px-3 pb-1 text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+          Home
+        </p>
+
         <button
           id="sidebar-nav-home"
+          type="button"
           onClick={() => handleNavClick('home')}
-          className={`w-full flex items-center gap-4 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors ${
-            currentView === 'home' && !activeVideo
-              ? 'bg-gray-100 dark:bg-[#272727] text-gray-900 dark:text-white font-semibold'
-              : 'text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-[#1f1f1f]'
-          }`}
+          aria-current={currentView === 'home' && !activeVideo ? 'page' : undefined}
+          className={navButtonClass(currentView === 'home' && !activeVideo)}
         >
-          <Home className="w-5 h-5 shrink-0" />
-          <span className="truncate">Home</span>
+          <span className="flex items-center gap-3.5 min-w-0">
+            <Home className="w-5 h-5 shrink-0" />
+            <span className="truncate">Home</span>
+          </span>
         </button>
 
         <button
           id="sidebar-nav-shorts"
+          type="button"
           onClick={() => handleNavClick('shorts')}
-          className={`w-full flex items-center gap-4 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors ${
-            currentView === 'shorts'
-              ? 'bg-gray-100 dark:bg-[#272727] text-gray-900 dark:text-white font-semibold'
-              : 'text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-[#1f1f1f]'
-          }`}
+          aria-current={currentView === 'shorts' ? 'page' : undefined}
+          className={navButtonClass(currentView === 'shorts')}
         >
-          <ShortsIcon
-            className={`w-5 h-5 shrink-0 ${currentView === 'shorts' ? 'text-red-600 dark:text-red-400' : 'text-gray-700 dark:text-gray-300'}`}
-            isActive={currentView === 'shorts'}
-          />
-          <span className="truncate">Shorts</span>
+          <span className="flex items-center gap-3.5 min-w-0">
+            <ShortsIcon className="w-5 h-5 shrink-0" isActive={currentView === 'shorts'} />
+            <span className="truncate">Shorts</span>
+          </span>
         </button>
 
         <button
-          id="sidebar-nav-subscriptions"
-          onClick={() => handleNavClick('subscriptions')}
-          className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-sm font-medium transition-colors ${
-            currentView === 'subscriptions'
-              ? 'bg-gray-100 dark:bg-[#272727] text-gray-900 dark:text-white font-semibold'
-              : 'text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-[#1f1f1f]'
-          }`}
+          id="sidebar-nav-explore"
+          type="button"
+          onClick={() => handleNavClick('home', '🔥 Rame & Viral')}
+          className={navButtonClass(false)}
         >
-          <div className="flex items-center gap-4 min-w-0">
-            <Tv className="w-5 h-5 shrink-0 text-blue-500" />
-            <span className="truncate">Langganan</span>
-          </div>
+          <span className="flex items-center gap-3.5 min-w-0">
+            <Compass className="w-5 h-5 shrink-0" />
+            <span className="truncate">Explore</span>
+          </span>
+        </button>
+
+        <button
+          id="sidebar-nav-trending"
+          type="button"
+          onClick={() => handleNavClick('trending')}
+          aria-current={currentView === 'trending' ? 'page' : undefined}
+          className={navButtonClass(currentView === 'trending')}
+        >
+          <span className="flex items-center gap-3.5 min-w-0">
+            <Flame className="w-5 h-5 shrink-0 text-[#FF0033]" />
+            <span className="truncate">Trending</span>
+          </span>
+        </button>
+      </div>
+
+      {/* LIBRARY */}
+      <div className="space-y-0.5 pb-3 border-b border-[var(--border-default)]">
+        <button
+          id="sidebar-nav-library"
+          type="button"
+          onClick={() => handleNavClick('library')}
+          aria-current={currentView === 'library' ? 'page' : undefined}
+          className={navButtonClass(currentView === 'library')}
+        >
+          <span className="flex items-center gap-3.5 min-w-0">
+            <FolderHeart className="w-5 h-5 shrink-0" />
+            <span className="truncate font-bold">Library</span>
+          </span>
+        </button>
+
+        <button
+          id="sidebar-nav-history"
+          type="button"
+          onClick={() => handleNavClick('history')}
+          aria-current={currentView === 'history' ? 'page' : undefined}
+          className={navButtonClass(currentView === 'history')}
+        >
+          <span className="flex items-center gap-3.5 min-w-0">
+            <History className="w-5 h-5 shrink-0" />
+            <span className="truncate">History</span>
+          </span>
+          <span className="text-xs text-[var(--text-secondary)] font-mono shrink-0">{historyVideoIds.length}</span>
+        </button>
+
+        <button
+          id="sidebar-nav-playlists"
+          type="button"
+          onClick={() => handleNavClick('playlists')}
+          aria-current={currentView === 'playlists' ? 'page' : undefined}
+          className={navButtonClass(currentView === 'playlists')}
+        >
+          <span className="flex items-center gap-3.5 min-w-0">
+            <ListVideo className="w-5 h-5 shrink-0" />
+            <span className="truncate">Playlists</span>
+          </span>
+          <span className="text-xs text-[var(--text-secondary)] font-mono shrink-0">{playlists.length}</span>
+        </button>
+
+        <button
+          id="sidebar-nav-watch-later"
+          type="button"
+          onClick={() => handleNavClick('watchLater')}
+          aria-current={currentView === 'watchLater' ? 'page' : undefined}
+          className={navButtonClass(currentView === 'watchLater')}
+        >
+          <span className="flex items-center gap-3.5 min-w-0">
+            <Clock className="w-5 h-5 shrink-0" />
+            <span className="truncate">Watch Later</span>
+          </span>
+          <span className="text-xs text-[var(--text-secondary)] font-mono shrink-0">{watchLaterIds.length}</span>
+        </button>
+
+        <button
+          id="sidebar-nav-liked"
+          type="button"
+          onClick={() => handleNavClick('liked')}
+          aria-current={currentView === 'liked' ? 'page' : undefined}
+          className={navButtonClass(currentView === 'liked')}
+        >
+          <span className="flex items-center gap-3.5 min-w-0">
+            <Heart className="w-5 h-5 shrink-0" />
+            <span className="truncate">Favorites</span>
+          </span>
+          <span className="text-xs text-[var(--text-secondary)] font-mono shrink-0">{likedVideoIds.length}</span>
+        </button>
+      </div>
+
+      {/* SUBSCRIPTIONS */}
+      <div className="space-y-0.5 pb-3 border-b border-[var(--border-default)]">
+        <button
+          id="sidebar-nav-subscriptions"
+          type="button"
+          onClick={() => handleNavClick('subscriptions')}
+          aria-current={currentView === 'subscriptions' ? 'page' : undefined}
+          className={navButtonClass(currentView === 'subscriptions')}
+        >
+          <span className="flex items-center gap-3.5 min-w-0">
+            <Tv className="w-5 h-5 shrink-0" />
+            <span className="truncate font-bold">Subscriptions</span>
+          </span>
           {subscribedChannelIds.length > 0 && (
-            <span className="text-xs px-2 py-0.5 rounded-full bg-blue-100 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 font-bold shrink-0">
+            <span className="text-xs px-1.5 py-0.5 rounded-full bg-[var(--bg-chip)] text-[var(--text-primary)] font-semibold shrink-0">
               {subscribedChannelIds.length}
             </span>
           )}
         </button>
 
-        <button
-          id="sidebar-nav-trending"
-          onClick={() => handleNavClick('trending')}
-          className={`w-full flex items-center gap-4 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors ${
-            currentView === 'trending'
-              ? 'bg-gray-100 dark:bg-[#272727] text-gray-900 dark:text-white font-semibold'
-              : 'text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-[#1f1f1f]'
-          }`}
-        >
-          <Flame className="w-5 h-5 text-red-500 shrink-0" />
-          <span className="truncate">Trending</span>
-        </button>
-
-        <button
-          id="sidebar-nav-settings"
-          onClick={() => handleNavClick('settings')}
-          className={`w-full flex items-center gap-4 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors ${
-            currentView === 'settings'
-              ? 'bg-gray-100 dark:bg-[#272727] text-gray-900 dark:text-white font-semibold'
-              : 'text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-[#1f1f1f]'
-          }`}
-        >
-          <Settings className="w-5 h-5 shrink-0" />
-          <span className="truncate">Settings</span>
-        </button>
+        {subscribedChannels.slice(0, 8).map((channel) => (
+          <button
+            key={channel.id}
+            type="button"
+            onClick={() => {
+              openChannel(channel);
+              if (typeof window !== 'undefined' && window.innerWidth < 768) {
+                setIsSidebarOpen(false);
+              }
+            }}
+            className="w-full flex items-center gap-3 px-3 py-1.5 rounded-xl text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
+          >
+            <ChannelAvatar src={channel.avatar} name={channel.title} size="xs" />
+            <span className="truncate">{channel.title}</span>
+          </button>
+        ))}
       </div>
 
-      {/* SECTION 2: SAVED & PLAYLISTS */}
-      <div className="pt-3 pb-3 border-b border-gray-200 dark:border-[#272727] space-y-1">
-        <div className="px-3 py-1 text-xs font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400">
-          Saved &amp; History
-        </div>
+      {/* SETTINGS */}
+      <div className="space-y-0.5 pb-3 border-b border-[var(--border-default)]">
+        <p className="px-3 pb-1 text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+          Settings
+        </p>
 
-        <button
-          id="sidebar-nav-history"
-          onClick={() => handleNavClick('history')}
-          className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-sm font-medium transition-colors ${
-            currentView === 'history'
-              ? 'bg-gray-100 dark:bg-[#272727] text-gray-900 dark:text-white font-semibold'
-              : 'text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-[#1f1f1f]'
-          }`}
-        >
-          <div className="flex items-center gap-4 min-w-0">
-            <History className="w-5 h-5 shrink-0 text-amber-500" />
-            <span className="truncate">History</span>
-          </div>
-          <span className="text-xs text-gray-400 font-mono shrink-0">{historyVideoIds.length}</span>
-        </button>
-
-        <button
-          id="sidebar-nav-watch-later"
-          onClick={() => handleNavClick('watchLater')}
-          className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-sm font-medium transition-colors ${
-            currentView === 'watchLater'
-              ? 'bg-gray-100 dark:bg-[#272727] text-gray-900 dark:text-white font-semibold'
-              : 'text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-[#1f1f1f]'
-          }`}
-        >
-          <div className="flex items-center gap-4 min-w-0">
-            <Clock className="w-5 h-5 shrink-0 text-emerald-500" />
-            <span className="truncate">Watch Later</span>
-          </div>
-          <span className="text-xs text-gray-400 font-mono shrink-0">{watchLaterIds.length}</span>
-        </button>
-
-        <button
-          id="sidebar-nav-liked"
-          onClick={() => handleNavClick('liked')}
-          className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-sm font-medium transition-colors ${
-            currentView === 'liked'
-              ? 'bg-gray-100 dark:bg-[#272727] text-gray-900 dark:text-white font-semibold'
-              : 'text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-[#1f1f1f]'
-          }`}
-        >
-          <div className="flex items-center gap-4 min-w-0">
-            <ThumbsUp className="w-5 h-5 shrink-0 text-rose-500" />
-            <span className="truncate">Liked Videos</span>
-          </div>
-          <span className="text-xs text-gray-400 font-mono shrink-0">{likedVideoIds.length}</span>
-        </button>
-      </div>
-
-      {/* SECTION 3: EXPLORE CATEGORIES */}
-      <div className="pt-3 pb-3 border-b border-gray-200 dark:border-[#272727]">
-        <h4 className="px-3 text-xs font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400 mb-2">
-          Explore Topics
-        </h4>
-        <div className="space-y-0.5">
-          {[
-            { label: 'Trending Viral', icon: Flame, category: 'Trending' },
-            { label: 'Coding & Tech', icon: Lightbulb, category: 'Coding' },
-            { label: 'Next.js & React', icon: Video, category: 'Next.js' },
-            { label: 'AI & Machine Learning', icon: Radio, category: 'Artificial Intelligence' },
-            { label: 'Web Development', icon: Compass, category: 'Web Development' },
-          ].map((cat) => (
+        {[
+          { tab: 'appearance' as SettingsTab, label: 'Appearance', icon: Palette },
+          { tab: 'playback' as SettingsTab, label: 'Playback', icon: PlayCircle },
+          { tab: 'privacy' as SettingsTab, label: 'Privacy', icon: Shield },
+          { tab: 'about' as SettingsTab, label: 'About', icon: Info },
+        ].map((item) => {
+          const active = currentView === 'settings' && settingsTab === item.tab;
+          const Icon = item.icon;
+          return (
             <button
-              key={cat.label}
-              id={`explore-cat-${cat.category.replace(/\s+/g, '-').toLowerCase()}`}
-              onClick={() => {
-                setSelectedCategory(cat.category);
-                setCurrentView('home');
-                setActiveVideo(null);
-              }}
-              className="w-full flex items-center gap-4 px-3 py-2 rounded-xl text-xs font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-[#1f1f1f] transition-colors"
+              key={item.tab}
+              id={`sidebar-settings-${item.tab}`}
+              type="button"
+              onClick={() => handleSettingsNav(item.tab)}
+              aria-current={active ? 'page' : undefined}
+              className={navButtonClass(active)}
             >
-              <cat.icon className="w-4 h-4 text-gray-500 shrink-0" />
-              <span className="truncate">{cat.label}</span>
+              <span className="flex items-center gap-3.5 min-w-0">
+                <Icon className="w-4.5 h-4.5 shrink-0" />
+                <span className="truncate">{item.label}</span>
+              </span>
             </button>
-          ))}
-        </div>
+          );
+        })}
       </div>
 
-      {/* PWA INSTALL PROMPT IN SIDEBAR */}
-      <div className="pt-3 px-1">
-        <button
-          id="sidebar-install-app-btn"
-          onClick={() => {
-            if (typeof window !== 'undefined') {
-              window.dispatchEvent(new CustomEvent('open-pwa-install'));
-            }
-          }}
-          className="w-full p-2.5 bg-gradient-to-r from-red-600/10 to-red-500/5 dark:from-red-600/20 dark:to-red-500/10 hover:from-red-600/20 hover:to-red-500/15 border border-red-500/20 dark:border-red-500/30 rounded-xl flex items-center justify-between gap-2 group transition-all text-left cursor-pointer"
-        >
-          <div className="flex items-center gap-2.5 min-w-0">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/icon.svg" alt="App Icon" className="w-5 h-5 shrink-0 object-contain" />
-            <div className="min-w-0">
-              <p className="text-xs font-bold text-gray-900 dark:text-white truncate group-hover:text-red-500 transition-colors">
-                Install NextTube
-              </p>
-              <p className="text-[10px] text-gray-500 dark:text-gray-400 truncate">
-                Layar Utama / Desktop
-              </p>
+      {/* PWA INSTALL CTA (only if not already standalone) */}
+      {!isStandalone && (
+        <div className="px-1">
+          <button
+            id="sidebar-install-app-btn"
+            type="button"
+            onClick={openInstallGuide}
+            className="w-full p-2.5 bg-[var(--bg-secondary)] hover:bg-[var(--bg-hover)] border border-[var(--border-default)] rounded-xl flex items-center justify-between gap-2 text-left transition-colors cursor-pointer"
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src="/icon-192.png" alt="" className="w-6 h-6 rounded-md shrink-0 object-contain" />
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-[var(--text-primary)] truncate">Install NextTube</p>
+                <p className="text-[10px] text-[var(--text-secondary)] truncate">Desktop &amp; Mobile App</p>
+              </div>
             </div>
-          </div>
-          <Download className="w-4 h-4 text-red-600 dark:text-red-400 shrink-0 group-hover:scale-110 transition-transform" />
-        </button>
-      </div>
-
-      {/* DEVELOPER CREDIT IN SIDEBAR */}
-      <div className="pt-2 px-1">
-        <div className="p-2.5 bg-gray-50 dark:bg-[#181818] border border-gray-200/80 dark:border-[#282828] rounded-xl">
-          <div className="flex items-center gap-1.5 mb-0.5 text-gray-500 dark:text-gray-400 font-medium text-[11px]">
-            <Code2 className="w-3.5 h-3.5 text-red-500" />
-            <span>Developer</span>
-          </div>
-          <p className="text-xs font-semibold text-gray-900 dark:text-gray-100 truncate">
-            SANN404 FORUM GROUP
-          </p>
+            <Download className="w-4 h-4 text-[#FF0033] shrink-0" />
+          </button>
         </div>
-      </div>
+      )}
 
-      {/* FOOTER */}
-      <div className="pt-4 px-3 text-[11px] text-gray-400 dark:text-gray-500 space-y-2 pb-16 md:pb-6">
-        <p className="leading-relaxed">
-          Terms &bull; Privacy &bull; Safety &bull; NextTube
-        </p>
-        <p className="pt-1 text-gray-500 dark:text-gray-600 font-mono text-[10px]">
-          &copy; 2026 SANN404 FORUM GROUP
-        </p>
+      <div className="px-3 pt-1 pb-16 md:pb-4 text-[11px] text-[var(--text-secondary)] space-y-1">
+        <p>Local-First Streaming Client</p>
+        <p className="font-mono text-[10px] opacity-75">NextTube V2 &bull; SANN404</p>
       </div>
-    </>
+    </nav>
   );
 
   return (
@@ -273,51 +331,46 @@ export const Sidebar: React.FC = () => {
       {/* MOBILE DRAWER */}
       {isSidebarOpen && (
         <div className="md:hidden fixed inset-0 z-50 flex">
-          {/* Backdrop */}
           <div
             id="mobile-sidebar-backdrop"
             onClick={toggleSidebar}
-            className="fixed inset-0 bg-black/60 backdrop-blur-xs transition-opacity animate-in fade-in duration-200"
+            className="fixed inset-0 bg-black/60 backdrop-blur-[2px]"
+            aria-hidden="true"
           />
-
-          {/* Slide-in Drawer Container */}
           <aside
-            style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
-            className="relative w-72 max-w-[80vw] h-full bg-white dark:bg-[#0f0f0f] border-r border-gray-200 dark:border-[#272727] py-3 px-3 overflow-y-auto select-none z-50 flex flex-col shadow-2xl animate-in slide-in-from-left duration-250 [&::-webkit-scrollbar]:hidden"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Mobile navigation menu"
+            className="relative w-72 max-w-[82vw] h-full bg-[var(--bg-main)] border-r border-[var(--border-default)] py-3 px-3 overflow-y-auto select-none z-50 flex flex-col shadow-2xl"
           >
-            {/* Header with Close and Logo */}
-            <div className="flex items-center justify-between pb-3 mb-2 px-1 border-b border-gray-200 dark:border-[#272727]">
+            <div className="flex items-center justify-between pb-3 mb-2 px-1 border-b border-[var(--border-default)]">
               <NextTubeLogo size="sm" showText={true} />
-
               <button
                 id="close-mobile-sidebar-btn"
+                type="button"
                 onClick={toggleSidebar}
-                className="p-2 rounded-full hover:bg-gray-100 dark:hover:bg-[#272727] text-gray-600 dark:text-gray-300"
+                aria-label="Close navigation menu"
+                className="p-2 rounded-full hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
-
-            <div
-              style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
-              className="flex-1 overflow-y-auto [&::-webkit-scrollbar]:hidden"
-              onClick={() => toggleSidebar()}
-            >
-              {sidebarContent}
-            </div>
+            <div className="flex-1 overflow-y-auto">{sidebarContent}</div>
           </aside>
         </div>
       )}
 
       {/* DESKTOP SIDEBAR */}
       {!isSidebarOpen ? (
-        /* MINI SIDEBAR (desktop collapsed) */
-        <aside className="hidden md:flex flex-col items-center w-18 shrink-0 py-3 bg-white dark:bg-[#0f0f0f] border-r border-gray-200 dark:border-[#272727] select-none z-30 transition-all">
+        <aside
+          aria-label="Compact navigation"
+          className="hidden md:flex flex-col items-center w-18 shrink-0 py-3 bg-[var(--bg-main)] border-r border-[var(--border-default)] select-none z-30 gap-1"
+        >
           {[
             { icon: Home, label: 'Home', view: 'home' as PageView },
             { customIcon: ShortsIcon, label: 'Shorts', view: 'shorts' as PageView },
-            { icon: Tv, label: 'Langganan', view: 'subscriptions' as PageView },
-            { icon: Flame, label: 'Trending', view: 'trending' as PageView },
+            { icon: Tv, label: 'Subscriptions', view: 'subscriptions' as PageView },
+            { icon: FolderHeart, label: 'Library', view: 'library' as PageView },
             { icon: Settings, label: 'Settings', view: 'settings' as PageView },
           ].map((item) => {
             const isActive = currentView === item.view && !activeVideo;
@@ -327,31 +380,29 @@ export const Sidebar: React.FC = () => {
               <button
                 key={item.label}
                 id={`mini-nav-${item.view}`}
+                type="button"
                 onClick={() => handleNavClick(item.view)}
-                className={`w-16 py-3 flex flex-col items-center justify-center rounded-xl transition-colors my-0.5 ${
+                aria-current={isActive ? 'page' : undefined}
+                className={`w-16 py-3 flex flex-col items-center justify-center rounded-xl transition-colors cursor-pointer ${
                   isActive
-                    ? 'bg-gray-100 dark:bg-[#272727] text-gray-900 dark:text-white font-medium'
-                    : 'text-gray-700 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-[#222222]'
+                    ? 'bg-[var(--bg-active)] text-[var(--text-primary)] font-semibold'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
                 }`}
               >
                 {CustomIcon ? (
-                  <CustomIcon
-                    className={`w-5 h-5 mb-1 ${isActive ? 'text-red-600 dark:text-red-400' : 'text-gray-700 dark:text-gray-400'}`}
-                    isActive={isActive}
-                  />
+                  <CustomIcon className="w-5 h-5 mb-1" isActive={isActive} />
                 ) : Icon ? (
                   <Icon className="w-5 h-5 mb-1" />
                 ) : null}
-                <span className="text-[10px] tracking-tight">{item.label}</span>
+                <span className="text-[10px] tracking-tight truncate max-w-14">{item.label}</span>
               </button>
             );
           })}
         </aside>
       ) : (
-        /* FULL DESKTOP SIDEBAR */
         <aside
-          style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
-          className="hidden md:block w-60 shrink-0 h-[calc(100vh-3.5rem)] overflow-y-auto bg-white dark:bg-[#0f0f0f] border-r border-gray-200 dark:border-[#272727] py-3 px-2 select-none z-30 [&::-webkit-scrollbar]:hidden"
+          aria-label="Expanded navigation"
+          className="hidden md:block w-60 shrink-0 h-[calc(100vh-3.5rem)] overflow-y-auto bg-[var(--bg-main)] border-r border-[var(--border-default)] py-3 px-2.5 select-none z-30"
         >
           {sidebarContent}
         </aside>
