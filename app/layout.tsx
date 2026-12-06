@@ -98,7 +98,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <head>
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
       </head>
-      <body className="bg-[var(--bg-main)] text-[var(--text-primary)] antialiased min-h-screen font-sans selection:bg-[var(--accent)] selection:text-white">
+      <body className="bg-(--bg-main) text-(--text-primary) antialiased min-h-screen font-sans selection:bg-(--accent) selection:text-white">
         <ToastProvider>
           <AppProvider>
             {children}
