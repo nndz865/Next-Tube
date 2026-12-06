@@ -1,9 +1,8 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   ArrowLeft,
-  Settings as SettingsIcon,
   Palette,
   Shield,
   EyeOff,
@@ -15,29 +14,35 @@ import {
   RefreshCw,
   Sliders,
   Check,
-  CheckCircle2,
   Trash2,
   RotateCcw,
   Download,
   Upload,
-  Moon,
-  Sun,
-  Code2,
   Sparkles,
   ExternalLink,
-  Type,
-  Image as ImageIcon,
-  Layers,
-  Volume2,
   Users,
-  Globe,
-  MessageCircle,
   Copy,
-  Heart,
+  Pin,
+  X,
+  ArrowUp,
+  ArrowDown,
+  Keyboard,
+  AlertTriangle,
+  HardDrive,
+  Smartphone,
 } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
 import { CATEGORY_LABELS } from '@/lib/sponsorblock';
-import { SponsorCategory } from '@/types';
+import {
+  ACCENT_PRESETS,
+  HOMEPAGE_SECTION_LABELS,
+} from '@/lib/preferences';
+import { PLAYBACK_RATES } from '@/lib/shortcuts';
+import {
+  BackupValidationResult,
+  validateAndParseBackup,
+} from '@/lib/backup';
+import { AccentColorId, ReducedMotionMode, SponsorCategory, UIDensity } from '@/types';
 
 type SettingsSection =
   | 'main'
@@ -88,30 +93,80 @@ export const SettingsView: React.FC = () => {
     clearHistory,
     likedVideoIds,
     watchLaterIds,
+    searchHistoryEntries,
+    removeSearchHistory,
+    togglePinSearchHistory,
+    clearSearchHistory,
+    clearWatchProgress,
     setCurrentView,
     previousView,
-    setSelectedCategory,
-    setSearchQuery,
     sponsorBlockSettings,
     updateSponsorBlockSettings,
     toggleSponsorCategory,
     deArrowSettings,
     updateDeArrowSettings,
     resetDeArrowSettings,
-    unreadNotificationCount,
     markNotificationsAsRead,
+    personalization,
+    updatePersonalization,
+    updateSidebarConfig,
+    updateHomepageSections,
+    resetPersonalization,
+    playbackPreferences,
+    updatePlaybackPreferences,
+    resetPlaybackPreferences,
+    setIsShortcutsModalOpen,
+    exportFullBackup,
+    importValidatedBackup,
   } = useApp();
 
   const [activeSection, setActiveSection] = useState<SettingsSection>('main');
-  const [isAutoPlayNext, setIsAutoPlayNext] = useState<boolean>(true);
-  const [isDataSaver, setIsDataSaver] = useState<boolean>(false);
-  const [videoQuality, setVideoQuality] = useState<string>('auto');
-  const [appLanguage, setAppLanguage] = useState<string>('id');
-  const [autoMiniPlayer, setAutoMiniPlayer] = useState<boolean>(true);
   const [backupNotice, setBackupNotice] = useState<string | null>(null);
+  const [importPreview, setImportPreview] = useState<BackupValidationResult | null>(null);
+  const [importMode, setImportMode] = useState<'merge' | 'replace'>('merge');
   const [isCheckingUpdate, setIsCheckingUpdate] = useState<boolean>(false);
   const [updateStatus, setUpdateStatus] = useState<string | null>(null);
+  const [cacheCount, setCacheCount] = useState<number | null>(null);
   const [copiedLink, setCopiedLink] = useState<string | null>(null);
+
+  const loadCacheStats = async () => {
+    if (typeof window === 'undefined' || !('caches' in window)) return;
+    try {
+      const names = await caches.keys();
+      let total = 0;
+      for (const name of names) {
+        if (name.startsWith('nexttube-')) {
+          const cache = await caches.open(name);
+          const keys = await cache.keys();
+          total += keys.length;
+        }
+      }
+      setCacheCount(total);
+    } catch {}
+  };
+
+  useEffect(() => {
+    if (activeSection !== 'updates') return;
+    if (typeof window === 'undefined' || !('caches' in window)) return;
+    let cancelled = false;
+    caches
+      .keys()
+      .then(async (names) => {
+        let total = 0;
+        for (const name of names) {
+          if (name.startsWith('nexttube-')) {
+            const cache = await caches.open(name);
+            const keys = await cache.keys();
+            total += keys.length;
+          }
+        }
+        if (!cancelled) setCacheCount(total);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [activeSection]);
 
   const handleCopyLink = (url: string, name: string) => {
     try {
@@ -140,43 +195,106 @@ export const SettingsView: React.FC = () => {
     }
   };
 
-  // Export local settings and favorites as JSON
+  // Export full local-first backup (Schema v2)
   const handleExportBackup = () => {
     try {
-      const backupData = {
-        version: '2.5.0',
-        exportedAt: new Date().toISOString(),
-        sponsorBlock: sponsorBlockSettings,
-        deArrow: deArrowSettings,
-        historyCount: historyVideoIds.length,
-        likedCount: likedVideoIds.length,
-        watchLaterCount: watchLaterIds.length,
-      };
-      const dataStr = 'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(backupData, null, 2));
+      const backupData = exportFullBackup();
+      const blob = new Blob([JSON.stringify(backupData, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
       const downloadAnchor = document.createElement('a');
-      downloadAnchor.setAttribute('href', dataStr);
-      downloadAnchor.setAttribute('download', `nexttube_backup_${Date.now()}.json`);
+      downloadAnchor.setAttribute('href', url);
+      downloadAnchor.setAttribute('download', `nexttube_backup_${new Date().toISOString().slice(0, 10)}.json`);
       document.body.appendChild(downloadAnchor);
       downloadAnchor.click();
       downloadAnchor.remove();
-      setBackupNotice('Cadangan berhasil diekspor!');
-      setTimeout(() => setBackupNotice(null), 3000);
-    } catch (e) {
-      setBackupNotice('Gagal mengekspor cadangan.');
+      URL.revokeObjectURL(url);
+      setBackupNotice('Full backup (Schema v2) exported successfully.');
+      setTimeout(() => setBackupNotice(null), 3500);
+    } catch {
+      setBackupNotice('Failed to export backup.');
     }
   };
 
-  const handleCheckUpdates = () => {
-    setIsCheckingUpdate(true);
-    setUpdateStatus(null);
-    setTimeout(() => {
-      setIsCheckingUpdate(false);
-      setUpdateStatus('NextTube v2.5.0 sudah merupakan versi terbaru yang optimal.');
-      setTimeout(() => setUpdateStatus(null), 4000);
-    }, 1200);
+  const handleImportFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const text = typeof reader.result === 'string' ? reader.result : '';
+      setImportPreview(validateAndParseBackup(text));
+    };
+    reader.onerror = () => {
+      setImportPreview({ ok: false, error: 'Failed to read file.' });
+    };
+    reader.readAsText(file);
+    e.target.value = '';
   };
 
-  // RENDER SUB-VIEWS (Matching Screenshot 2)
+  const handleApplyImport = () => {
+    if (!importPreview || !importPreview.ok) return;
+    importValidatedBackup(importPreview.data, importMode);
+    setImportPreview(null);
+    setBackupNotice(`Backup restored (${importMode === 'merge' ? 'Merged' : 'Replaced'}).`);
+    setTimeout(() => setBackupNotice(null), 3500);
+  };
+
+  const handleCheckUpdates = async () => {
+    setIsCheckingUpdate(true);
+    setUpdateStatus(null);
+    try {
+      if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+        const reg = await navigator.serviceWorker.getRegistration();
+        if (reg) {
+          await reg.update();
+          if (reg.waiting) {
+            setUpdateStatus('A new update is ready! Use the Update prompt at the bottom to apply it.');
+          } else {
+            setUpdateStatus('Service Worker checked: You are running the latest installed version (v2.6.0).');
+          }
+        } else {
+          setUpdateStatus('Service Worker is not active in this session (v2.6.0).');
+        }
+      } else {
+        setUpdateStatus('Service Workers are not supported by this browser.');
+      }
+      await loadCacheStats();
+    } catch {
+      setUpdateStatus('Unable to check for updates while offline.');
+    } finally {
+      setIsCheckingUpdate(false);
+    }
+  };
+
+  const handleClearPwaCache = async () => {
+    if (typeof window === 'undefined' || !('caches' in window)) return;
+    try {
+      const names = await caches.keys();
+      await Promise.all(names.filter((n) => n.startsWith('nexttube-')).map((n) => caches.delete(n)));
+      await loadCacheStats();
+      setUpdateStatus('Offline PWA caches cleared. Static shell will re-cache on next reload.');
+    } catch {
+      setUpdateStatus('Failed to clear browser cache.');
+    }
+  };
+
+  const moveHomepageSection = (index: number, direction: -1 | 1) => {
+    const next = [...personalization.homepageSections];
+    const targetIdx = index + direction;
+    if (targetIdx < 0 || targetIdx >= next.length) return;
+    const temp = next[index];
+    next[index] = next[targetIdx];
+    next[targetIdx] = temp;
+    updateHomepageSections(next);
+  };
+
+  const toggleHomepageSection = (index: number) => {
+    const next = personalization.homepageSections.map((sec, idx) =>
+      idx === index ? { ...sec, enabled: !sec.enabled } : sec
+    );
+    updateHomepageSections(next);
+  };
+
+  // RENDER SUB-VIEWS
   const renderSubSection = () => {
     switch (activeSection) {
       case 'general':
@@ -186,42 +304,69 @@ export const SettingsView: React.FC = () => {
               <div className="flex items-center justify-between py-3 border-b border-gray-100 dark:border-[#222]">
                 <div>
                   <h3 className="text-base font-bold text-gray-900 dark:text-white">
-                    Bahasa Aplikasi
+                    Auto Mini Player
                   </h3>
                   <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
-                    Pilih bahasa antarmuka NextTube
+                    {playbackPreferences.autoMiniPlayer ? 'On' : 'Off'} &bull; Continue playing in floating corner player when navigating away from Watch page
                   </p>
                 </div>
-                <select
-                  value={appLanguage}
-                  onChange={(e) => setAppLanguage(e.target.value)}
-                  className="bg-gray-100 dark:bg-[#252525] border border-gray-300 dark:border-[#3a3a3a] text-gray-900 dark:text-white text-xs font-semibold rounded-xl px-3 py-2 focus:outline-hidden"
+                <button
+                  onClick={() =>
+                    updatePlaybackPreferences({ autoMiniPlayer: !playbackPreferences.autoMiniPlayer })
+                  }
+                  className={`w-12 h-6.5 rounded-full transition-colors relative cursor-pointer ${
+                    playbackPreferences.autoMiniPlayer ? 'accent-bg' : 'bg-gray-300 dark:bg-[#3a3a3a]'
+                  }`}
                 >
-                  <option value="id">Bahasa Indonesia</option>
-                  <option value="en">English (US)</option>
-                </select>
+                  <div
+                    className={`w-5 h-5 rounded-full bg-white shadow-md transition-transform absolute top-0.75 ${
+                      playbackPreferences.autoMiniPlayer ? 'right-1' : 'left-1'
+                    }`}
+                  />
+                </button>
               </div>
 
               <div className="flex items-center justify-between py-3 border-b border-gray-100 dark:border-[#222]">
                 <div>
                   <h3 className="text-base font-bold text-gray-900 dark:text-white">
-                    Buka Mini Player Otomatis
+                    Resume Playback Position
                   </h3>
                   <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
-                    {autoMiniPlayer ? 'Nyala' : 'Mati'} &bull; Putar video di sudut saat bernavigasi
+                    {playbackPreferences.resumePlayback ? 'On' : 'Off'} &bull; Automatically resume partially watched videos where you left off
                   </p>
                 </div>
                 <button
-                  onClick={() => setAutoMiniPlayer(!autoMiniPlayer)}
+                  onClick={() =>
+                    updatePlaybackPreferences({ resumePlayback: !playbackPreferences.resumePlayback })
+                  }
                   className={`w-12 h-6.5 rounded-full transition-colors relative cursor-pointer ${
-                    autoMiniPlayer ? 'bg-red-600' : 'bg-gray-300 dark:bg-[#3a3a3a]'
+                    playbackPreferences.resumePlayback ? 'accent-bg' : 'bg-gray-300 dark:bg-[#3a3a3a]'
                   }`}
                 >
                   <div
                     className={`w-5 h-5 rounded-full bg-white shadow-md transition-transform absolute top-0.75 ${
-                      autoMiniPlayer ? 'right-1' : 'left-1'
+                      playbackPreferences.resumePlayback ? 'right-1' : 'left-1'
                     }`}
                   />
+                </button>
+              </div>
+
+              <div className="flex items-center justify-between py-3 border-b border-gray-100 dark:border-[#222]">
+                <div>
+                  <h3 className="text-base font-bold text-gray-900 dark:text-white">
+                    Keyboard Shortcuts
+                  </h3>
+                  <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                    View all global navigation and playback shortcuts (Press ?)
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsShortcutsModalOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-default)] hover:bg-[var(--bg-hover)] text-xs font-semibold text-gray-800 dark:text-gray-200 cursor-pointer"
+                >
+                  <Keyboard className="w-4 h-4" />
+                  <span>View Shortcuts</span>
                 </button>
               </div>
             </div>
@@ -231,20 +376,21 @@ export const SettingsView: React.FC = () => {
       case 'appearance':
         return (
           <div className="space-y-6 animate-in fade-in duration-150">
+            {/* Dark Mode */}
             <div className="flex items-center justify-between py-3 border-b border-gray-100 dark:border-[#222]">
               <div>
                 <h3 className="text-base font-bold text-gray-900 dark:text-white">
-                  Mode Gelap (Dark Mode)
+                  Dark Mode
                 </h3>
                 <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
-                  {isDarkMode ? 'Nyala (Tema Hitam Pekat)' : 'Mati (Tema Terang)'}
+                  {isDarkMode ? 'Enabled (Deep Dark Surface)' : 'Disabled (Light Surface)'}
                 </p>
               </div>
               <button
                 id="toggle-dark-mode-switch"
                 onClick={toggleDarkMode}
                 className={`w-12 h-6.5 rounded-full transition-colors relative cursor-pointer ${
-                  isDarkMode ? 'bg-red-600' : 'bg-gray-300 dark:bg-[#3a3a3a]'
+                  isDarkMode ? 'accent-bg' : 'bg-gray-300 dark:bg-[#3a3a3a]'
                 }`}
               >
                 <div
@@ -253,6 +399,217 @@ export const SettingsView: React.FC = () => {
                   }`}
                 />
               </button>
+            </div>
+
+            {/* Custom Accent Color */}
+            <div className="py-3 border-b border-gray-100 dark:border-[#222] space-y-3">
+              <div>
+                <h3 className="text-base font-bold text-gray-900 dark:text-white">
+                  Accent Color
+                </h3>
+                <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                  Personalize highlights, active tabs, progress bars, and primary buttons
+                </p>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                {(Object.keys(ACCENT_PRESETS) as AccentColorId[]).map((id) => {
+                  const preset = ACCENT_PRESETS[id];
+                  const selected = personalization.accentColor === id;
+                  return (
+                    <button
+                      key={id}
+                      id={`accent-swatch-${id}`}
+                      type="button"
+                      onClick={() => updatePersonalization({ accentColor: id })}
+                      className={`flex items-center gap-2.5 p-2.5 rounded-xl border text-xs font-semibold transition-all cursor-pointer ${
+                        selected
+                          ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-gray-900 dark:text-white'
+                          : 'bg-[var(--bg-secondary)] border-[var(--border-default)] text-gray-700 dark:text-gray-300 hover:bg-[var(--bg-hover)]'
+                      }`}
+                    >
+                      <span
+                        className="w-5 h-5 rounded-full shrink-0 flex items-center justify-center text-white"
+                        style={{ backgroundColor: preset.swatch }}
+                      >
+                        {selected && <Check className="w-3 h-3 stroke-[3]" />}
+                      </span>
+                      <span className="truncate">{preset.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Density */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 py-3 border-b border-gray-100 dark:border-[#222]">
+              <div>
+                <h3 className="text-base font-bold text-gray-900 dark:text-white">
+                  Interface Density
+                </h3>
+                <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                  Switch between spacious Comfortable cards or information-dense Compact layout
+                </p>
+              </div>
+              <div className="inline-flex rounded-xl bg-[var(--bg-secondary)] p-1 border border-[var(--border-default)] shrink-0">
+                {(['comfortable', 'compact'] as UIDensity[]).map((d) => (
+                  <button
+                    key={d}
+                    type="button"
+                    onClick={() => updatePersonalization({ density: d })}
+                    className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold capitalize transition-colors cursor-pointer ${
+                      personalization.density === d
+                        ? 'text-white accent-bg shadow-xs'
+                        : 'text-gray-600 dark:text-gray-300 hover:text-gray-900 dark:hover:text-white'
+                    }`}
+                  >
+                    {d}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Reduced Motion */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 py-3 border-b border-gray-100 dark:border-[#222]">
+              <div>
+                <h3 className="text-base font-bold text-gray-900 dark:text-white">
+                  Motion &amp; Animations
+                </h3>
+                <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                  Minimize UI transitions and animations for accessibility or battery savings
+                </p>
+              </div>
+              <select
+                value={personalization.reducedMotion}
+                onChange={(e) =>
+                  updatePersonalization({ reducedMotion: e.target.value as ReducedMotionMode })
+                }
+                aria-label="Reduced motion preference"
+                className="bg-[var(--bg-secondary)] border border-[var(--border-default)] text-gray-900 dark:text-white text-xs font-semibold rounded-xl px-3 py-2"
+              >
+                <option value="system">Follow System Setting</option>
+                <option value="reduce">Reduce Motion (Always)</option>
+                <option value="normal">Full Animations</option>
+              </select>
+            </div>
+
+            {/* Custom Sidebar Configuration */}
+            <div className="py-3 border-b border-gray-100 dark:border-[#222] space-y-3">
+              <div>
+                <h3 className="text-base font-bold text-gray-900 dark:text-white">
+                  Sidebar Sections
+                </h3>
+                <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                  Choose which navigation sections appear in the sidebar
+                </p>
+              </div>
+              <div className="space-y-2">
+                {[
+                  { key: 'showSavedShortcuts' as const, label: 'Saved & History shortcuts' },
+                  { key: 'showPlaylists' as const, label: 'Custom Playlists quick list' },
+                  { key: 'showSubscribedChannels' as const, label: 'Subscribed Channels quick list' },
+                  { key: 'showExploreTopics' as const, label: 'Explore Topics links' },
+                  { key: 'showInstallPrompt' as const, label: 'PWA Install card' },
+                  { key: 'defaultExpanded' as const, label: 'Expanded sidebar by default on desktop' },
+                ].map((item) => {
+                  const enabled = personalization.sidebar[item.key];
+                  return (
+                    <div
+                      key={item.key}
+                      onClick={() => updateSidebarConfig({ [item.key]: !enabled })}
+                      className="flex items-center justify-between p-3 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-default)] cursor-pointer hover:bg-[var(--bg-hover)]"
+                    >
+                      <span className="text-xs font-semibold text-gray-800 dark:text-gray-200">
+                        {item.label}
+                      </span>
+                      <div
+                        className={`w-5 h-5 rounded-md flex items-center justify-center border ${
+                          enabled
+                            ? 'accent-bg accent-border text-white'
+                            : 'border-gray-300 dark:border-gray-600'
+                        }`}
+                      >
+                        {enabled && <Check className="w-3.5 h-3.5 stroke-[3]" />}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Personalized Homepage Sections */}
+            <div className="py-3 space-y-3">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h3 className="text-base font-bold text-gray-900 dark:text-white">
+                    Homepage Sections &amp; Order
+                  </h3>
+                  <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                    Toggle and reorder shelves displayed on the Home feed
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={resetPersonalization}
+                  className="text-xs font-semibold text-gray-500 hover:text-gray-900 dark:hover:text-white inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Reset</span>
+                </button>
+              </div>
+              <div className="space-y-2">
+                {personalization.homepageSections.map((sec, idx) => {
+                  const info = HOMEPAGE_SECTION_LABELS[sec.id];
+                  return (
+                    <div
+                      key={sec.id}
+                      className="flex items-center justify-between gap-3 p-3 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-default)]"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-gray-900 dark:text-white">
+                          {info.title}
+                        </p>
+                        <p className="text-[11px] text-gray-500 dark:text-gray-400 truncate">
+                          {info.description}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          disabled={idx === 0}
+                          onClick={() => moveHomepageSection(idx, -1)}
+                          aria-label={`Move ${info.title} up`}
+                          className="p-1.5 rounded-lg hover:bg-[var(--bg-hover)] text-gray-500 disabled:opacity-30 cursor-pointer"
+                        >
+                          <ArrowUp className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={idx === personalization.homepageSections.length - 1}
+                          onClick={() => moveHomepageSection(idx, 1)}
+                          aria-label={`Move ${info.title} down`}
+                          className="p-1.5 rounded-lg hover:bg-[var(--bg-hover)] text-gray-500 disabled:opacity-30 cursor-pointer"
+                        >
+                          <ArrowDown className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => toggleHomepageSection(idx)}
+                          aria-label={`Toggle ${info.title}`}
+                          className={`ml-1 w-10 h-5.5 rounded-full transition-colors relative cursor-pointer ${
+                            sec.enabled ? 'accent-bg' : 'bg-gray-300 dark:bg-[#3a3a3a]'
+                          }`}
+                        >
+                          <div
+                            className={`w-4 h-4 rounded-full bg-white shadow-sm absolute top-0.75 ${
+                              sec.enabled ? 'right-1' : 'left-1'
+                            }`}
+                          />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           </div>
         );
@@ -458,29 +815,166 @@ export const SettingsView: React.FC = () => {
 
       case 'player':
         return (
-          <div className="space-y-6 animate-in fade-in duration-150">
+          <div className="space-y-5 animate-in fade-in duration-150">
             <div className="flex items-center justify-between py-3 border-b border-gray-100 dark:border-[#222]">
               <div>
                 <h3 className="text-base font-bold text-gray-900 dark:text-white">
-                  Putar Otomatis Video Berikutnya
+                  Autoplay Next Video
                 </h3>
                 <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
-                  {isAutoPlayNext ? 'Nyala' : 'Mati'} &bull; Otomatis beralih ke video rekomendasi setelah selesai
+                  {playbackPreferences.autoplayNext ? 'On' : 'Off'} &bull; Automatically play the next related video when current ends
                 </p>
               </div>
               <button
-                onClick={() => setIsAutoPlayNext(!isAutoPlayNext)}
+                onClick={() =>
+                  updatePlaybackPreferences({ autoplayNext: !playbackPreferences.autoplayNext })
+                }
                 className={`w-12 h-6.5 rounded-full transition-colors relative cursor-pointer ${
-                  isAutoPlayNext ? 'bg-red-600' : 'bg-gray-300 dark:bg-[#3a3a3a]'
+                  playbackPreferences.autoplayNext ? 'accent-bg' : 'bg-gray-300 dark:bg-[#3a3a3a]'
                 }`}
               >
                 <div
                   className={`w-5 h-5 rounded-full bg-white shadow-md transition-transform absolute top-0.75 ${
-                    isAutoPlayNext ? 'right-1' : 'left-1'
+                    playbackPreferences.autoplayNext ? 'right-1' : 'left-1'
                   }`}
                 />
               </button>
             </div>
+
+            <div className="flex items-center justify-between py-3 border-b border-gray-100 dark:border-[#222]">
+              <div>
+                <h3 className="text-base font-bold text-gray-900 dark:text-white">
+                  Default Playback Speed
+                </h3>
+                <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                  Applied automatically when starting a video (shortcuts: &lt; / &gt;)
+                </p>
+              </div>
+              <select
+                value={playbackPreferences.defaultPlaybackRate}
+                onChange={(e) =>
+                  updatePlaybackPreferences({ defaultPlaybackRate: parseFloat(e.target.value) })
+                }
+                className="bg-[var(--bg-secondary)] border border-[var(--border-default)] text-gray-900 dark:text-white text-xs font-semibold rounded-xl px-3 py-2"
+              >
+                {PLAYBACK_RATES.map((rate) => (
+                  <option key={rate} value={rate}>
+                    {rate === 1 ? '1x (Normal)' : `${rate}x`}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="py-3 border-b border-gray-100 dark:border-[#222] space-y-2">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h3 className="text-base font-bold text-gray-900 dark:text-white">
+                    Default Volume
+                  </h3>
+                  <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                    Initial volume level applied via YouTube Player API
+                  </p>
+                </div>
+                <span className="text-xs font-mono font-bold text-gray-900 dark:text-white">
+                  {playbackPreferences.defaultVolume}%
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                step={5}
+                value={playbackPreferences.defaultVolume}
+                onChange={(e) =>
+                  updatePlaybackPreferences({ defaultVolume: parseInt(e.target.value, 10) })
+                }
+                className="w-full accent-[var(--accent)] cursor-pointer"
+              />
+            </div>
+
+            <div className="flex items-center justify-between py-3 border-b border-gray-100 dark:border-[#222]">
+              <div>
+                <h3 className="text-base font-bold text-gray-900 dark:text-white">
+                  Start Videos Muted
+                </h3>
+                <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                  {playbackPreferences.startMuted ? 'On' : 'Off'} &bull; Helpful in quiet environments (press M to unmute)
+                </p>
+              </div>
+              <button
+                onClick={() =>
+                  updatePlaybackPreferences({ startMuted: !playbackPreferences.startMuted })
+                }
+                className={`w-12 h-6.5 rounded-full transition-colors relative cursor-pointer ${
+                  playbackPreferences.startMuted ? 'accent-bg' : 'bg-gray-300 dark:bg-[#3a3a3a]'
+                }`}
+              >
+                <div
+                  className={`w-5 h-5 rounded-full bg-white shadow-md transition-transform absolute top-0.75 ${
+                    playbackPreferences.startMuted ? 'right-1' : 'left-1'
+                  }`}
+                />
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between py-3 border-b border-gray-100 dark:border-[#222]">
+              <div>
+                <h3 className="text-base font-bold text-gray-900 dark:text-white">
+                  Theater Mode (Persisted)
+                </h3>
+                <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                  {playbackPreferences.theaterMode ? 'Wide theater player active' : 'Standard two-column player'} (shortcut: T)
+                </p>
+              </div>
+              <button
+                onClick={() =>
+                  updatePlaybackPreferences({ theaterMode: !playbackPreferences.theaterMode })
+                }
+                className={`w-12 h-6.5 rounded-full transition-colors relative cursor-pointer ${
+                  playbackPreferences.theaterMode ? 'accent-bg' : 'bg-gray-300 dark:bg-[#3a3a3a]'
+                }`}
+              >
+                <div
+                  className={`w-5 h-5 rounded-full bg-white shadow-md transition-transform absolute top-0.75 ${
+                    playbackPreferences.theaterMode ? 'right-1' : 'left-1'
+                  }`}
+                />
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between py-3 border-b border-gray-100 dark:border-[#222]">
+              <div>
+                <h3 className="text-base font-bold text-gray-900 dark:text-white">
+                  Loop Current Video
+                </h3>
+                <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                  {playbackPreferences.loopVideo ? 'On' : 'Off'} &bull; Automatically replay the active video when it ends
+                </p>
+              </div>
+              <button
+                onClick={() =>
+                  updatePlaybackPreferences({ loopVideo: !playbackPreferences.loopVideo })
+                }
+                className={`w-12 h-6.5 rounded-full transition-colors relative cursor-pointer ${
+                  playbackPreferences.loopVideo ? 'accent-bg' : 'bg-gray-300 dark:bg-[#3a3a3a]'
+                }`}
+              >
+                <div
+                  className={`w-5 h-5 rounded-full bg-white shadow-md transition-transform absolute top-0.75 ${
+                    playbackPreferences.loopVideo ? 'right-1' : 'left-1'
+                  }`}
+                />
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={resetPlaybackPreferences}
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-gray-500 hover:text-gray-900 dark:hover:text-white cursor-pointer"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Reset playback preferences</span>
+            </button>
           </div>
         );
 
@@ -490,42 +984,48 @@ export const SettingsView: React.FC = () => {
             <div className="flex items-center justify-between py-3 border-b border-gray-100 dark:border-[#222]">
               <div>
                 <h3 className="text-base font-bold text-gray-900 dark:text-white">
-                  Kualitas Video Bawaan
+                  Preferred Quality Target
                 </h3>
                 <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
-                  Resolusi awal saat memulai pemutaran
+                  Saved preference (YouTube IFrame player still uses adaptive bitrate based on bandwidth)
                 </p>
               </div>
               <select
-                value={videoQuality}
-                onChange={(e) => setVideoQuality(e.target.value)}
-                className="bg-gray-100 dark:bg-[#252525] border border-gray-300 dark:border-[#3a3a3a] text-gray-900 dark:text-white text-xs font-semibold rounded-xl px-3 py-2 focus:outline-hidden"
+                value={playbackPreferences.preferredQuality}
+                onChange={(e) =>
+                  updatePlaybackPreferences({
+                    preferredQuality: e.target.value as 'auto' | '1080' | '720' | '480',
+                  })
+                }
+                className="bg-[var(--bg-secondary)] border border-[var(--border-default)] text-gray-900 dark:text-white text-xs font-semibold rounded-xl px-3 py-2"
               >
-                <option value="auto">Otomatis (Auto HD)</option>
+                <option value="auto">Auto (Adaptive)</option>
                 <option value="1080">1080p Full HD</option>
                 <option value="720">720p HD</option>
-                <option value="480">480p Hemat</option>
+                <option value="480">480p Saver</option>
               </select>
             </div>
 
             <div className="flex items-center justify-between py-3 border-b border-gray-100 dark:border-[#222]">
               <div>
                 <h3 className="text-base font-bold text-gray-900 dark:text-white">
-                  Penghemat Data
+                  Data Saver Preference
                 </h3>
                 <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
-                  {isDataSaver ? 'Nyala' : 'Mati'} &bull; Optimalkan kuota internet saat streaming
+                  {playbackPreferences.dataSaver ? 'On' : 'Off'} &bull; Persisted locally for low-bandwidth sessions
                 </p>
               </div>
               <button
-                onClick={() => setIsDataSaver(!isDataSaver)}
+                onClick={() =>
+                  updatePlaybackPreferences({ dataSaver: !playbackPreferences.dataSaver })
+                }
                 className={`w-12 h-6.5 rounded-full transition-colors relative cursor-pointer ${
-                  isDataSaver ? 'bg-red-600' : 'bg-gray-300 dark:bg-[#3a3a3a]'
+                  playbackPreferences.dataSaver ? 'accent-bg' : 'bg-gray-300 dark:bg-[#3a3a3a]'
                 }`}
               >
                 <div
                   className={`w-5 h-5 rounded-full bg-white shadow-md transition-transform absolute top-0.75 ${
-                    isDataSaver ? 'right-1' : 'left-1'
+                    playbackPreferences.dataSaver ? 'right-1' : 'left-1'
                   }`}
                 />
               </button>
@@ -536,48 +1036,138 @@ export const SettingsView: React.FC = () => {
       case 'history':
         return (
           <div className="space-y-6 animate-in fade-in duration-150">
-            <div className="grid grid-cols-3 gap-3">
-              <div className="p-3.5 bg-gray-50 dark:bg-[#181818] border border-gray-200 dark:border-[#272727] rounded-2xl text-center">
-                <span className="text-xs text-gray-500 dark:text-gray-400">Riwayat</span>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div className="p-3.5 bg-[var(--bg-secondary)] border border-[var(--border-default)] rounded-2xl text-center">
+                <span className="text-xs text-gray-500 dark:text-gray-400">Watch History</span>
                 <p className="text-lg font-bold text-gray-900 dark:text-white mt-0.5">
                   {historyVideoIds.length}
                 </p>
               </div>
-              <div className="p-3.5 bg-gray-50 dark:bg-[#181818] border border-gray-200 dark:border-[#272727] rounded-2xl text-center">
-                <span className="text-xs text-gray-500 dark:text-gray-400">Disukai</span>
+              <div className="p-3.5 bg-[var(--bg-secondary)] border border-[var(--border-default)] rounded-2xl text-center">
+                <span className="text-xs text-gray-500 dark:text-gray-400">Liked</span>
                 <p className="text-lg font-bold text-gray-900 dark:text-white mt-0.5">
                   {likedVideoIds.length}
                 </p>
               </div>
-              <div className="p-3.5 bg-gray-50 dark:bg-[#181818] border border-gray-200 dark:border-[#272727] rounded-2xl text-center">
-                <span className="text-xs text-gray-500 dark:text-gray-400">Tonton Nanti</span>
+              <div className="p-3.5 bg-[var(--bg-secondary)] border border-[var(--border-default)] rounded-2xl text-center">
+                <span className="text-xs text-gray-500 dark:text-gray-400">Watch Later</span>
                 <p className="text-lg font-bold text-gray-900 dark:text-white mt-0.5">
                   {watchLaterIds.length}
                 </p>
               </div>
+              <div className="p-3.5 bg-[var(--bg-secondary)] border border-[var(--border-default)] rounded-2xl text-center">
+                <span className="text-xs text-gray-500 dark:text-gray-400">Searches</span>
+                <p className="text-lg font-bold text-gray-900 dark:text-white mt-0.5">
+                  {searchHistoryEntries.length}
+                </p>
+              </div>
             </div>
 
-            <div className="space-y-3 pt-2">
+            {/* Search History Management */}
+            <div className="p-4 rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-default)] space-y-3">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h3 className="text-sm font-bold text-gray-900 dark:text-white">
+                    Search History Management
+                  </h3>
+                  <p className="text-xs text-gray-500 dark:text-gray-400">
+                    Pin important keywords or remove individual entries
+                  </p>
+                </div>
+                {searchHistoryEntries.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={clearSearchHistory}
+                    className="text-xs font-semibold text-red-500 hover:underline cursor-pointer"
+                  >
+                    Clear All
+                  </button>
+                )}
+              </div>
+
+              {searchHistoryEntries.length === 0 ? (
+                <p className="text-xs text-gray-500 dark:text-gray-400 py-3 text-center">
+                  No saved search queries yet.
+                </p>
+              ) : (
+                <div className="max-h-52 overflow-y-auto divide-y divide-[var(--border-default)] rounded-xl border border-[var(--border-default)] bg-[var(--bg-main)]">
+                  {searchHistoryEntries.map((entry) => (
+                    <div
+                      key={entry.query}
+                      className="px-3 py-2 flex items-center justify-between gap-2 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <p className="font-medium text-gray-900 dark:text-white truncate">
+                          {entry.query}
+                        </p>
+                        <p className="text-[10px] text-gray-400">
+                          Searched {entry.count}× &bull; {new Date(entry.searchedAt).toLocaleDateString()}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => togglePinSearchHistory(entry.query)}
+                          title={entry.pinned ? 'Unpin' : 'Pin'}
+                          className={`p-1.5 rounded-lg cursor-pointer ${
+                            entry.pinned
+                              ? 'accent-text accent-soft-bg'
+                              : 'text-gray-400 hover:text-gray-700 dark:hover:text-white'
+                          }`}
+                        >
+                          <Pin className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => removeSearchHistory(entry.query)}
+                          title="Delete entry"
+                          className="p-1.5 rounded-lg text-gray-400 hover:text-red-500 cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="space-y-3 pt-1">
               <button
                 id="clear-all-history-btn"
                 onClick={clearHistory}
                 disabled={historyVideoIds.length === 0}
-                className="w-full flex items-center justify-between p-4 rounded-2xl bg-red-50 dark:bg-red-950/30 text-red-600 dark:text-red-400 border border-red-200 dark:border-red-900/40 disabled:opacity-50 transition-colors font-semibold text-sm"
+                className="w-full flex items-center justify-between p-4 rounded-2xl bg-red-50 dark:bg-red-950/30 text-red-600 dark:text-red-400 border border-red-200 dark:border-red-900/40 disabled:opacity-50 transition-colors font-semibold text-sm cursor-pointer"
               >
                 <div className="flex items-center gap-3">
                   <Trash2 className="w-5 h-5" />
-                  <span>Hapus Riwayat Tontonan</span>
+                  <span>Clear Watch History</span>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => clearWatchProgress()}
+                className="w-full flex items-center justify-between p-4 rounded-2xl bg-[var(--bg-secondary)] text-gray-700 dark:text-gray-300 border border-[var(--border-default)] hover:bg-[var(--bg-hover)] transition-colors font-semibold text-sm cursor-pointer"
+              >
+                <div className="flex items-center gap-3">
+                  <History className="w-5 h-5" />
+                  <span>Clear Saved Resume Timestamps</span>
                 </div>
               </button>
 
               <button
                 id="reset-all-settings-btn"
-                onClick={resetDeArrowSettings}
-                className="w-full flex items-center justify-between p-4 rounded-2xl bg-gray-50 dark:bg-[#181818] text-gray-700 dark:text-gray-300 border border-gray-200 dark:border-[#272727] hover:bg-gray-100 dark:hover:bg-[#202020] transition-colors font-semibold text-sm"
+                onClick={() => {
+                  resetDeArrowSettings();
+                  resetPersonalization();
+                  resetPlaybackPreferences();
+                }}
+                className="w-full flex items-center justify-between p-4 rounded-2xl bg-[var(--bg-secondary)] text-gray-700 dark:text-gray-300 border border-[var(--border-default)] hover:bg-[var(--bg-hover)] transition-colors font-semibold text-sm cursor-pointer"
               >
                 <div className="flex items-center gap-3">
                   <RotateCcw className="w-5 h-5" />
-                  <span>Reset Preferensi ke Bawaan</span>
+                  <span>Reset All Preferences to Defaults</span>
                 </div>
               </button>
             </div>
@@ -598,7 +1188,7 @@ export const SettingsView: React.FC = () => {
               </div>
               <button
                 onClick={markNotificationsAsRead}
-                className="px-3.5 py-1.5 rounded-xl bg-red-600 text-white text-xs font-semibold hover:bg-red-700 transition-colors"
+                className="px-3.5 py-1.5 rounded-xl accent-bg text-white text-xs font-semibold transition-colors cursor-pointer"
               >
                 Tandai Dibaca
               </button>
@@ -608,23 +1198,129 @@ export const SettingsView: React.FC = () => {
 
       case 'backup':
         return (
-          <div className="space-y-6 animate-in fade-in duration-150">
+          <div className="space-y-5 animate-in fade-in duration-150">
             {backupNotice && (
               <div className="p-3 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-900 rounded-xl text-xs font-semibold">
                 {backupNotice}
               </div>
             )}
+
             <div className="space-y-3">
               <button
                 onClick={handleExportBackup}
-                className="w-full flex items-center justify-between p-4 rounded-2xl bg-gray-50 dark:bg-[#181818] border border-gray-200 dark:border-[#272727] hover:bg-gray-100 dark:hover:bg-[#202020] text-gray-900 dark:text-white transition-colors"
+                className="w-full flex items-center justify-between p-4 rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-default)] hover:bg-[var(--bg-hover)] text-gray-900 dark:text-white transition-colors cursor-pointer"
               >
                 <div className="flex items-center gap-3 text-left">
-                  <Download className="w-5 h-5 text-red-600" />
+                  <Download className="w-5 h-5 accent-text" />
                   <div>
-                    <p className="text-sm font-bold">Ekspor Data Cadangan</p>
+                    <p className="text-sm font-bold">Export Full Backup (JSON v2)</p>
                     <p className="text-xs text-gray-500 dark:text-gray-400">
-                      Simpan pengaturan dan preferensi ke file JSON
+                      Includes subscriptions, playlists, folders, history, watch later, search history, and all settings
+                    </p>
+                  </div>
+                </div>
+              </button>
+
+              <label className="w-full flex items-center justify-between p-4 rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-default)] hover:bg-[var(--bg-hover)] text-gray-900 dark:text-white transition-colors cursor-pointer">
+                <div className="flex items-center gap-3 text-left">
+                  <Upload className="w-5 h-5 text-blue-500" />
+                  <div>
+                    <p className="text-sm font-bold">Import &amp; Restore Backup</p>
+                    <p className="text-xs text-gray-500 dark:text-gray-400">
+                      Validates backup schema before merging or replacing local data
+                    </p>
+                  </div>
+                </div>
+                <input
+                  type="file"
+                  accept="application/json,.json"
+                  onChange={handleImportFile}
+                  className="hidden"
+                />
+              </label>
+
+              {importPreview && (
+                <div
+                  className={`p-4 rounded-2xl border text-xs space-y-3 ${
+                    importPreview.ok
+                      ? 'bg-[var(--bg-secondary)] border-emerald-500/40'
+                      : 'bg-red-50 dark:bg-red-950/30 border-red-300 dark:border-red-900/50 text-red-700 dark:text-red-300'
+                  }`}
+                >
+                  {!importPreview.ok ? (
+                    <div className="flex items-start gap-2">
+                      <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                      <div>
+                        <p className="font-bold">Backup Validation Failed</p>
+                        <p className="mt-0.5">{importPreview.error}</p>
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="flex items-center justify-between">
+                        <p className="font-bold text-gray-900 dark:text-white">
+                          Ready to Restore (Schema v{importPreview.summary.schemaVersion})
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => setImportPreview(null)}
+                          className="text-gray-400 hover:text-gray-700 dark:hover:text-white cursor-pointer"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
+                      <p className="text-[11px] text-gray-600 dark:text-gray-300">
+                        {importPreview.summary.subscriptionsCount} subscriptions &bull;{' '}
+                        {importPreview.summary.playlistsCount} playlists &bull;{' '}
+                        {importPreview.summary.foldersCount} folders &bull;{' '}
+                        {importPreview.summary.watchLaterCount} watch later &bull;{' '}
+                        {importPreview.summary.historyCount} history items
+                      </p>
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--border-default)]">
+                        <div className="flex items-center gap-3">
+                          <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                            <input
+                              type="radio"
+                              name="settingsImportMode"
+                              checked={importMode === 'merge'}
+                              onChange={() => setImportMode('merge')}
+                            />
+                            <span>Merge</span>
+                          </label>
+                          <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                            <input
+                              type="radio"
+                              name="settingsImportMode"
+                              checked={importMode === 'replace'}
+                              onChange={() => setImportMode('replace')}
+                            />
+                            <span>Replace</span>
+                          </label>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={handleApplyImport}
+                          className="px-4 py-1.5 rounded-xl text-xs font-semibold text-white accent-bg cursor-pointer"
+                        >
+                          Restore Now
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setCurrentView('library')}
+                className="w-full flex items-center justify-between p-4 rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-default)] hover:bg-[var(--bg-hover)] text-gray-900 dark:text-white transition-colors cursor-pointer"
+              >
+                <div className="flex items-center gap-3 text-left">
+                  <HardDrive className="w-5 h-5 text-emerald-500" />
+                  <div>
+                    <p className="text-sm font-bold">Storage &amp; Duplicate Maintenance</p>
+                    <p className="text-xs text-gray-500 dark:text-gray-400">
+                      Open Library Maintenance to inspect IndexedDB storage and clean duplicates
                     </p>
                   </div>
                 </div>
@@ -636,24 +1332,47 @@ export const SettingsView: React.FC = () => {
       case 'updates':
         return (
           <div className="space-y-6 animate-in fade-in duration-150 text-center py-4">
-            <div className="w-16 h-16 rounded-3xl bg-red-50 dark:bg-red-950/40 text-red-600 mx-auto flex items-center justify-center mb-3">
+            <div className="w-16 h-16 rounded-3xl accent-soft-bg accent-text mx-auto flex items-center justify-center mb-3">
               <Sparkles className="w-8 h-8" />
             </div>
             <h3 className="text-lg font-bold text-gray-900 dark:text-white">
-              NextTube v2.5.0
+              NextTube v2.6.0
             </h3>
             <p className="text-xs text-gray-500 dark:text-gray-400 max-w-sm mx-auto">
-              Aplikasi pemutar YouTube cepat, bebas iklan, ramah privasi dengan integrasi resmi SponsorBlock &amp; DeArrow API.
+              Local-first YouTube client with SponsorBlock, DeArrow, Playlist Folders, Personalization, Keyboard Shortcuts, and Offline-ready PWA.
             </p>
 
-            <div className="pt-2">
+            {cacheCount !== null && (
+              <p className="text-xs text-gray-500 dark:text-gray-400">
+                Offline Cache Entries: <b className="text-gray-900 dark:text-white">{cacheCount}</b>
+              </p>
+            )}
+
+            <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
               <button
                 onClick={handleCheckUpdates}
                 disabled={isCheckingUpdate}
-                className="px-6 py-2.5 rounded-full bg-red-600 hover:bg-red-700 text-white font-bold text-xs shadow-xs transition-colors inline-flex items-center gap-2"
+                className="px-5 py-2.5 rounded-full accent-bg text-white font-bold text-xs shadow-xs transition-colors inline-flex items-center gap-2 cursor-pointer"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${isCheckingUpdate ? 'animate-spin' : ''}`} />
-                <span>{isCheckingUpdate ? 'Memeriksa...' : 'Periksa Pembaruan'}</span>
+                <span>{isCheckingUpdate ? 'Checking Service Worker...' : 'Check for Updates'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => window.dispatchEvent(new CustomEvent('open-pwa-install'))}
+                className="px-4 py-2.5 rounded-full bg-[var(--bg-secondary)] border border-[var(--border-default)] hover:bg-[var(--bg-hover)] text-gray-800 dark:text-gray-200 font-semibold text-xs inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Smartphone className="w-3.5 h-3.5" />
+                <span>Install Guide</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleClearPwaCache}
+                className="px-4 py-2.5 rounded-full bg-[var(--bg-secondary)] border border-[var(--border-default)] hover:bg-[var(--bg-hover)] text-gray-700 dark:text-gray-300 font-semibold text-xs cursor-pointer"
+              >
+                Clear Offline Cache
               </button>
             </div>
 
@@ -1137,7 +1856,7 @@ export const SettingsView: React.FC = () => {
                 Periksa untuk pembaruan
               </h2>
               <p className="text-xs text-gray-500 dark:text-gray-400 truncate mt-0.5">
-                v2.5.0 &bull; Dibuat oleh SANN404 FORUM GROUP
+                v2.6.0 &bull; PWA, Offline Cache &amp; SANN404 FORUM GROUP
               </p>
             </div>
           </button>

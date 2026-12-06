@@ -64,6 +64,13 @@
       "description": "Check subscribed channels",
       "url": "/?view=subscriptions",
       "icons": [{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "My Library",
+      "short_name": "Library",
+      "description": "Open your playlists, folders, and smart collections",
+      "url": "/?view=library",
+      "icons": [{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }]
     }
   ]
 }

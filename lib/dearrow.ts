@@ -1,4 +1,4 @@
-import { DeArrowBranding, DeArrowSettings, DeArrowTitle, DeArrowThumbnail } from '@/types';
+import type { DeArrowBranding, DeArrowSettings, DeArrowTitle, DeArrowThumbnail } from '@/types';
 
 export const DEFAULT_DEARROW_SETTINGS: DeArrowSettings = {
   enabled: false,

@@ -1,4 +1,4 @@
-import { SponsorCategory, SponsorSegment, SponsorBlockSettings } from '@/types';
+import type { SponsorCategory, SponsorSegment, SponsorBlockSettings } from '@/types';
 
 export const DEFAULT_SPONSORBLOCK_SETTINGS: SponsorBlockSettings = {
   enabled: true,

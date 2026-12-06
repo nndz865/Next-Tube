@@ -26,10 +26,37 @@ import {
   Check,
   Flame,
   Smartphone,
+  Pin,
+  ArrowUpLeft,
+  Keyboard,
+  FolderHeart,
 } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
 import { NextTubeLogo } from './NextTubeLogo';
 import { SmoothThumbnail } from '@/components/Feed/SmoothThumbnail';
+
+interface SuggestionEntry {
+  text: string;
+  source: 'history' | 'live';
+  pinned?: boolean;
+}
+
+function renderHighlightedMatch(text: string, query: string): React.ReactNode {
+  const q = query.trim();
+  if (!q) return text;
+  const idx = text.toLowerCase().indexOf(q.toLowerCase());
+  if (idx === -1) return text;
+  const before = text.slice(0, idx);
+  const match = text.slice(idx, idx + q.length);
+  const after = text.slice(idx + q.length);
+  return (
+    <>
+      {before}
+      <span className="font-bold text-gray-950 dark:text-white">{match}</span>
+      {after}
+    </>
+  );
+}
 
 export const Navbar: React.FC = () => {
   const {
@@ -37,8 +64,10 @@ export const Navbar: React.FC = () => {
     searchQuery,
     setSearchQuery,
     searchHistory,
+    searchHistoryEntries,
     addSearchHistory,
     removeSearchHistory,
+    togglePinSearchHistory,
     clearSearchHistory,
     setSelectedCategory,
     setCurrentView,
@@ -46,6 +75,7 @@ export const Navbar: React.FC = () => {
     setActiveVideo,
     setIsVoiceModalOpen,
     setIsUploadModalOpen,
+    setIsShortcutsModalOpen,
     user,
     signOut,
     setIsLoginModalOpen,
@@ -61,29 +91,50 @@ export const Navbar: React.FC = () => {
     clearAllNotifications,
     subscribedChannelIds,
     playVideoById,
+    isOnline,
   } = useApp();
 
   const [searchInput, setSearchInput] = useState(searchQuery);
   const [isSearchFocused, setIsSearchFocused] = useState(false);
+  const [highlightedIdx, setHighlightedIdx] = useState<number>(-1);
   const [isAppsMenuOpen, setIsAppsMenuOpen] = useState(false);
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
   const [liveSuggestions, setLiveSuggestions] = useState<string[]>([]);
 
   const searchContainerRef = useRef<HTMLDivElement>(null);
+  const desktopInputRef = useRef<HTMLInputElement>(null);
   const appsMenuRef = useRef<HTMLDivElement>(null);
   const notificationsRef = useRef<HTMLDivElement>(null);
   const mobileInputRef = useRef<HTMLInputElement>(null);
 
-  // Fetch live YouTube suggestions as user types
+  // Allow global keyboard shortcut '/' to focus search input cleanly
+  useEffect(() => {
+    const handleFocusEvent = () => {
+      if (window.innerWidth < 768) {
+        setIsMobileSearchOpen(true);
+      } else if (desktopInputRef.current) {
+        desktopInputRef.current.focus();
+        desktopInputRef.current.select();
+        setIsSearchFocused(true);
+      }
+    };
+    window.addEventListener('nexttube-focus-search', handleFocusEvent);
+    return () => window.removeEventListener('nexttube-focus-search', handleFocusEvent);
+  }, [setIsMobileSearchOpen]);
+
+  // Fetch live YouTube suggestions as user types (with AbortController to avoid race conditions)
   useEffect(() => {
     const trimmed = searchInput.trim();
-    if (!trimmed) {
+    if (!trimmed || !isOnline) {
       const resetTimer = setTimeout(() => setLiveSuggestions([]), 0);
       return () => clearTimeout(resetTimer);
     }
 
+    const controller = new AbortController();
     const timer = setTimeout(() => {
-      fetch(`/api/youtube/suggest?q=${encodeURIComponent(trimmed)}`)
+      fetch(`/api/youtube/suggest?q=${encodeURIComponent(trimmed)}`, {
+        signal: controller.signal,
+      })
         .then((res) => res.json())
         .then((data) => {
           if (Array.isArray(data.suggestions)) {
@@ -91,10 +142,15 @@ export const Navbar: React.FC = () => {
           }
         })
         .catch(() => {});
-    }, 180);
+    }, 160);
 
-    return () => clearTimeout(timer);
-  }, [searchInput]);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [searchInput, isOnline]);
+
+  // Highlight index is reset in input change / focus handlers
 
   // Clear search input if query was reset to empty
   useEffect(() => {
@@ -160,12 +216,79 @@ export const Navbar: React.FC = () => {
     setSelectedCategory('All');
   };
 
-  // Determine list items to show:
-  // If searchInput has text, show live suggestions from YouTube.
-  // When searchInput is empty, show user's authentic search history only.
-  const displayedItems = searchInput.trim().length > 0
-    ? liveSuggestions
-    : searchHistory;
+  // Determine blended suggestion items:
+  // When typing: matching local history first (up to 3), then deduplicated live YouTube suggestions.
+  // When empty: pinned + recent local search history.
+  const displayedSuggestions: SuggestionEntry[] = React.useMemo(() => {
+    const trimmed = searchInput.trim().toLowerCase();
+    const sortedHistory = [...searchHistoryEntries].sort((a, b) => {
+      if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
+      return b.searchedAt - a.searchedAt;
+    });
+
+    if (!trimmed) {
+      return sortedHistory.slice(0, 12).map((entry) => ({
+        text: entry.query,
+        source: 'history' as const,
+        pinned: entry.pinned,
+      }));
+    }
+
+    const seen = new Set<string>();
+    const combined: SuggestionEntry[] = [];
+
+    for (const entry of sortedHistory) {
+      if (entry.query.toLowerCase().includes(trimmed)) {
+        seen.add(entry.query.toLowerCase());
+        combined.push({
+          text: entry.query,
+          source: 'history',
+          pinned: entry.pinned,
+        });
+        if (combined.length >= 3) break;
+      }
+    }
+
+    for (const sug of liveSuggestions) {
+      const key = sug.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        combined.push({ text: sug, source: 'live' });
+      }
+    }
+
+    return combined.slice(0, 10);
+  }, [searchInput, searchHistoryEntries, liveSuggestions]);
+
+  const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (!isSearchFocused || displayedSuggestions.length === 0) {
+      if (e.key === 'Escape') {
+        setIsSearchFocused(false);
+        e.currentTarget.blur();
+      }
+      return;
+    }
+
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      setHighlightedIdx((prev) => (prev + 1) % displayedSuggestions.length);
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      setHighlightedIdx((prev) => (prev <= 0 ? displayedSuggestions.length - 1 : prev - 1));
+    } else if (e.key === 'Tab' && highlightedIdx >= 0) {
+      e.preventDefault();
+      setSearchInput(displayedSuggestions[highlightedIdx].text);
+    } else if (e.key === 'Enter' && highlightedIdx >= 0) {
+      e.preventDefault();
+      const chosen = displayedSuggestions[highlightedIdx].text;
+      setSearchInput(chosen);
+      executeSearch(chosen);
+    } else if (e.key === 'Escape') {
+      setIsSearchFocused(false);
+      setHighlightedIdx(-1);
+      e.currentTarget.blur();
+    }
+  };
 
   return (
     <header className="sticky top-0 z-40 w-full h-14 bg-[var(--bg-main)]/95 backdrop-blur-md border-b border-[var(--border-default)] px-2 sm:px-4 flex items-center justify-between transition-colors">
@@ -242,42 +365,78 @@ export const Navbar: React.FC = () => {
               </div>
             )}
 
-            {displayedItems.map((item, idx) => {
-              const isHistoryItem = searchInput.trim().length === 0;
+            {displayedSuggestions.map((entry, idx) => {
+              const isHistoryItem = entry.source === 'history';
               return (
                 <div
-                  key={`mob-sug-${idx}`}
-                  className="w-full px-4 py-3 flex items-center justify-between hover:bg-[#1f1f1f] text-sm text-gray-200 transition-colors border-b border-[#181818]"
+                  key={`mob-sug-${entry.source}-${entry.text}-${idx}`}
+                  className="w-full px-4 py-3 flex items-center justify-between hover:bg-[#1f1f1f] text-sm text-gray-200 transition-colors border-b border-[#181818] gap-2"
                 >
                   <button
                     type="button"
                     onClick={() => {
-                      setSearchInput(item);
-                      executeSearch(item);
+                      setSearchInput(entry.text);
+                      executeSearch(entry.text);
                     }}
-                    className="flex-1 flex items-center gap-4 text-left truncate cursor-pointer"
+                    className="flex-1 flex items-center gap-3.5 text-left truncate cursor-pointer"
                   >
                     {isHistoryItem ? (
-                      <Clock className="w-4 h-4 text-gray-400 shrink-0" />
+                      entry.pinned ? (
+                        <Pin className="w-4 h-4 accent-text shrink-0" />
+                      ) : (
+                        <Clock className="w-4 h-4 text-gray-400 shrink-0" />
+                      )
                     ) : (
                       <Search className="w-4 h-4 text-gray-400 shrink-0" />
                     )}
-                    <span className="truncate text-white font-normal">{item}</span>
+                    <span className="truncate text-white font-normal">
+                      {renderHighlightedMatch(entry.text, searchInput)}
+                    </span>
                   </button>
 
-                  {isHistoryItem && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        removeSearchHistory(item);
-                      }}
-                      title="Remove from history"
-                      className="p-1 text-gray-500 hover:text-gray-300 cursor-pointer"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  )}
+                  <div className="flex items-center gap-1 shrink-0">
+                    {isHistoryItem ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            togglePinSearchHistory(entry.text);
+                          }}
+                          title={entry.pinned ? 'Unpin search' : 'Pin search'}
+                          className={`p-1.5 rounded-full cursor-pointer ${
+                            entry.pinned ? 'accent-text' : 'text-gray-500 hover:text-gray-300'
+                          }`}
+                        >
+                          <Pin className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            removeSearchHistory(entry.text);
+                          }}
+                          title="Remove from history"
+                          className="p-1.5 text-gray-500 hover:text-gray-300 cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setSearchInput(entry.text);
+                          mobileInputRef.current?.focus();
+                        }}
+                        title="Fill search box"
+                        className="p-1.5 text-gray-500 hover:text-gray-200 cursor-pointer"
+                      >
+                        <ArrowUpLeft className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
                 </div>
               );
             })}
@@ -323,14 +482,34 @@ export const Navbar: React.FC = () => {
               <Search className="w-4 h-4 text-gray-400 mr-2 shrink-0 animate-in fade-in" />
             )}
             <input
+              ref={desktopInputRef}
               id="navbar-search-input"
               type="text"
+              role="combobox"
+              aria-autocomplete="list"
+              aria-expanded={isSearchFocused && displayedSuggestions.length > 0}
+              aria-controls="navbar-search-listbox"
+              aria-activedescendant={
+                highlightedIdx >= 0 ? `navbar-search-option-${highlightedIdx}` : undefined
+              }
               placeholder="Search videos, tutorials, channels..."
               value={searchInput}
-              onFocus={() => setIsSearchFocused(true)}
-              onChange={(e) => setSearchInput(e.target.value)}
+              onFocus={() => {
+                setIsSearchFocused(true);
+                setHighlightedIdx(-1);
+              }}
+              onKeyDown={handleSearchKeyDown}
+              onChange={(e) => {
+                setSearchInput(e.target.value);
+                setHighlightedIdx(-1);
+              }}
               className="w-full bg-transparent text-sm text-gray-900 dark:text-gray-100 placeholder-gray-500 dark:placeholder-gray-400 focus:outline-none"
             />
+            {!searchInput && !isSearchFocused && (
+              <kbd className="hidden lg:inline-flex items-center px-1.5 py-0.5 text-[10px] font-mono text-gray-400 dark:text-gray-500 bg-gray-200/70 dark:bg-[#222] rounded border border-gray-300/60 dark:border-[#333] mr-1 select-none">
+                /
+              </kbd>
+            )}
             {searchInput && (
               <button
                 type="button"
@@ -364,12 +543,16 @@ export const Navbar: React.FC = () => {
         </button>
 
         {/* Search Recommendations / History Dropdown */}
-        {isSearchFocused && displayedItems.length > 0 && (
-          <div className="absolute top-12 left-0 right-14 bg-[var(--bg-main)] rounded-[var(--radius-card)] shadow-xl border border-[var(--border-default)] py-2 z-50 animate-in fade-in zoom-in-95 duration-100">
+        {isSearchFocused && displayedSuggestions.length > 0 && (
+          <div
+            id="navbar-search-listbox"
+            role="listbox"
+            className="absolute top-12 left-0 right-14 bg-[var(--bg-main)] rounded-[var(--radius-card)] shadow-xl border border-[var(--border-default)] py-2 z-50 animate-in fade-in zoom-in-95 duration-100"
+          >
             <div className="px-4 py-1.5 flex items-center justify-between">
               <span className="text-[11px] font-semibold text-gray-400 dark:text-gray-500 uppercase tracking-wider">
                 {searchInput.trim().length > 0
-                  ? 'YouTube Suggestions'
+                  ? 'Suggestions & History'
                   : 'Recent Searches'}
               </span>
               {searchInput.trim().length === 0 && searchHistory.length > 0 && (
@@ -386,45 +569,93 @@ export const Navbar: React.FC = () => {
               )}
             </div>
 
-            {displayedItems.map((item, idx) => {
-              const isHistoryItem = searchInput.trim().length === 0;
+            {displayedSuggestions.map((entry, idx) => {
+              const isHistoryItem = entry.source === 'history';
+              const isHighlighted = idx === highlightedIdx;
               return (
                 <div
-                  key={`desk-sug-${idx}`}
-                  className="w-full px-4 py-2 hover:bg-gray-100 dark:hover:bg-[#303030] flex items-center justify-between text-sm text-gray-800 dark:text-gray-200 transition-colors group"
+                  key={`desk-sug-${entry.source}-${entry.text}-${idx}`}
+                  id={`navbar-search-option-${idx}`}
+                  role="option"
+                  aria-selected={isHighlighted}
+                  onMouseEnter={() => setHighlightedIdx(idx)}
+                  className={`w-full px-4 py-2 flex items-center justify-between text-sm text-gray-800 dark:text-gray-200 transition-colors group ${
+                    isHighlighted
+                      ? 'bg-gray-100 dark:bg-[#303030]'
+                      : 'hover:bg-gray-100 dark:hover:bg-[#303030]'
+                  }`}
                 >
                   <button
-                    id={`search-rec-${item.replace(/\s+/g, '-').toLowerCase()}`}
+                    id={`search-rec-${entry.text.replace(/\s+/g, '-').toLowerCase()}`}
                     type="button"
                     onMouseDown={(e) => {
                       e.preventDefault();
-                      setSearchInput(item);
-                      executeSearch(item);
+                      setSearchInput(entry.text);
+                      executeSearch(entry.text);
                     }}
                     className="flex-1 flex items-center gap-3 text-left truncate cursor-pointer"
                   >
                     {isHistoryItem ? (
-                      <Clock className="w-3.5 h-3.5 text-gray-400 shrink-0" />
+                      entry.pinned ? (
+                        <Pin className="w-3.5 h-3.5 accent-text shrink-0" />
+                      ) : (
+                        <Clock className="w-3.5 h-3.5 text-gray-400 shrink-0" />
+                      )
                     ) : (
                       <Search className="w-3.5 h-3.5 text-gray-400 shrink-0" />
                     )}
-                    <span className="truncate">{item}</span>
+                    <span className="truncate">
+                      {renderHighlightedMatch(entry.text, searchInput)}
+                    </span>
                   </button>
 
-                  {isHistoryItem && (
-                    <button
-                      type="button"
-                      onMouseDown={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        removeSearchHistory(item);
-                      }}
-                      title="Remove from history"
-                      className="p-1 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  )}
+                  <div className="flex items-center gap-1 shrink-0">
+                    {isHistoryItem ? (
+                      <>
+                        <button
+                          type="button"
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            togglePinSearchHistory(entry.text);
+                          }}
+                          title={entry.pinned ? 'Unpin search' : 'Pin search'}
+                          className={`p-1 rounded transition-opacity cursor-pointer ${
+                            entry.pinned
+                              ? 'accent-text opacity-100'
+                              : 'text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 opacity-0 group-hover:opacity-100'
+                          }`}
+                        >
+                          <Pin className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            removeSearchHistory(entry.text);
+                          }}
+                          title="Remove from history"
+                          className="p-1 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          setSearchInput(entry.text);
+                        }}
+                        title="Fill search query"
+                        className="p-1 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
+                      >
+                        <ArrowUpLeft className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
                 </div>
               );
             })}
@@ -474,19 +705,53 @@ export const Navbar: React.FC = () => {
           {isAppsMenuOpen && (
             <div className="absolute right-0 mt-2 w-64 bg-[var(--bg-main)] rounded-[var(--radius-card)] shadow-xl border border-[var(--border-default)] py-2 z-50 animate-in fade-in zoom-in-95 duration-150">
               <div className="px-4 py-2 border-b border-gray-100 dark:border-[#2d2d2d]">
-                <p className="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase">NextTube Services</p>
+                <p className="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase">Quick Access</p>
               </div>
               <div className="py-1">
                 {[
-                  { name: 'NextTube Studio', icon: PlaySquare, color: 'text-red-600' },
-                  { name: 'NextTube Music', icon: Music, color: 'text-red-500' },
-                  { name: 'NextTube TV', icon: Tv, color: 'text-red-600' },
-                  { name: 'NextTube AI Copilot', icon: Sparkles, color: 'text-purple-500' },
+                  {
+                    name: 'My Library & Playlists',
+                    icon: FolderHeart,
+                    color: 'text-emerald-500',
+                    action: () => {
+                      setCurrentView('library');
+                      setActiveVideo(null);
+                    },
+                  },
+                  {
+                    name: 'Music Discovery',
+                    icon: Music,
+                    color: 'text-rose-500',
+                    action: () => {
+                      setSelectedCategory('Music');
+                      setCurrentView('home');
+                      setActiveVideo(null);
+                    },
+                  },
+                  {
+                    name: 'Live & Replays',
+                    icon: Radio,
+                    color: 'text-red-500',
+                    action: () => {
+                      setSelectedCategory('Live Replay');
+                      setCurrentView('home');
+                      setActiveVideo(null);
+                    },
+                  },
+                  {
+                    name: 'Keyboard Shortcuts (?)',
+                    icon: Keyboard,
+                    color: 'text-blue-500',
+                    action: () => setIsShortcutsModalOpen(true),
+                  },
                 ].map((item) => (
                   <button
                     key={item.name}
                     id={`app-item-${item.name.replace(/\s+/g, '-').toLowerCase()}`}
-                    onClick={() => setIsAppsMenuOpen(false)}
+                    onClick={() => {
+                      item.action();
+                      setIsAppsMenuOpen(false);
+                    }}
                     className="w-full px-4 py-2.5 flex items-center gap-3 text-sm text-gray-800 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-[#303030] transition-colors cursor-pointer"
                   >
                     <item.icon className={`w-4 h-4 ${item.color}`} />

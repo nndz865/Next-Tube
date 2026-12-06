@@ -11,7 +11,12 @@
   --border-default: #e2e8f0;
   --accent: #dc2626;
   --accent-hover: #b91c1c;
+  --accent-soft: rgba(220, 38, 38, 0.12);
   --radius-card: 0.75rem;
+  --grid-gap-x: 1rem;
+  --grid-gap-y: 2rem;
+  --card-padding: 0.75rem;
+  --sidebar-item-py: 0.625rem;
 }
 
 .dark {
@@ -23,6 +28,43 @@
   --border-default: #272727;
   --accent: #ef4444;
   --accent-hover: #dc2626;
+  --accent-soft: rgba(239, 68, 68, 0.18);
+}
+
+/* Density modes */
+html[data-density='compact'] {
+  --radius-card: 0.55rem;
+  --grid-gap-x: 0.75rem;
+  --grid-gap-y: 1.25rem;
+  --card-padding: 0.5rem;
+  --sidebar-item-py: 0.425rem;
+}
+
+/* Accent utility helpers */
+.accent-bg {
+  background-color: var(--accent);
+}
+.accent-bg:hover {
+  background-color: var(--accent-hover);
+}
+.accent-text {
+  color: var(--accent);
+}
+.accent-soft-bg {
+  background-color: var(--accent-soft);
+}
+.accent-border {
+  border-color: var(--accent);
+}
+
+/* Reduced motion preference (explicit or system) */
+html.reduce-motion *,
+html.reduce-motion *::before,
+html.reduce-motion *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
 }
 
 /* Hide scrollbar lines universally across all layouts, drawers, sidebars, and containers */

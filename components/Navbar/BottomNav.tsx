@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { Home, Flame, Tv, Settings } from 'lucide-react';
+import { Home, Flame, Tv, FolderHeart } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
 import { PageView } from '@/types';
 import { ShortsIcon } from '@/components/Icons/ShortsIcon';
@@ -59,12 +59,12 @@ export const BottomNav: React.FC = () => {
       onClick: () => handleNavClick('trending'),
     },
     {
-      id: 'bottom-nav-settings',
-      label: 'Settings',
-      icon: Settings,
-      view: 'settings' as PageView,
-      isActive: currentView === 'settings',
-      onClick: () => handleNavClick('settings'),
+      id: 'bottom-nav-library',
+      label: 'Library',
+      icon: FolderHeart,
+      view: 'library' as PageView,
+      isActive: currentView === 'library',
+      onClick: () => handleNavClick('library'),
     },
   ];
 

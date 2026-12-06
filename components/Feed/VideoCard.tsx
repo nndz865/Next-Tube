@@ -116,13 +116,22 @@ export const VideoCard: React.FC<VideoCardProps> = ({ video }) => {
     likedVideoIds,
     toggleLikeVideo,
     setShareModalVideo,
+    setPlaylistModalVideo,
     openChannel,
+    watchProgressMap,
+    personalization,
   } = useApp();
 
-  const { title: displayTitle, thumbnailUrl: displayThumbnail, isTitleChanged, isThumbnailChanged } = useDeArrow(video);
+  const { title: displayTitle, thumbnailUrl: displayThumbnail } = useDeArrow(video);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const isWatchLater = watchLaterIds.includes(video.id);
   const isLiked = likedVideoIds.includes(video.id);
+  const isCompact = personalization.density === 'compact';
+  const watchProgress = watchProgressMap[video.id];
+  const progressPct =
+    watchProgress && watchProgress.duration > 0 && watchProgress.currentTime > 3
+      ? Math.min(100, Math.max(3, (watchProgress.currentTime / watchProgress.duration) * 100))
+      : 0;
 
   const isLive = Boolean(
     video.isLive ||
@@ -173,7 +182,9 @@ export const VideoCard: React.FC<VideoCardProps> = ({ video }) => {
     >
       {/* Thumbnail Box */}
       <div
-        className="relative w-full aspect-video rounded-[var(--radius-card)] overflow-hidden bg-gray-200 dark:bg-gray-900 mb-3 border border-[var(--border-default)] group-hover:shadow-md transition-all"
+        className={`relative w-full aspect-video rounded-[var(--radius-card)] overflow-hidden bg-gray-200 dark:bg-gray-900 ${
+          isCompact ? 'mb-2' : 'mb-3'
+        } border border-[var(--border-default)] group-hover:shadow-md transition-all`}
         onClick={() => playVideoById(video.id, video)}
       >
         <SmoothThumbnail
@@ -211,6 +222,16 @@ export const VideoCard: React.FC<VideoCardProps> = ({ video }) => {
           </div>
         )}
 
+        {/* Watch Progress Bar if partially watched */}
+        {progressPct > 0 && (
+          <div className="absolute bottom-0 inset-x-0 h-1 bg-black/50 z-10 pointer-events-none">
+            <div
+              className="h-full"
+              style={{ width: `${progressPct}%`, backgroundColor: 'var(--accent)' }}
+            />
+          </div>
+        )}
+
         {/* Quick action buttons on top right of thumbnail */}
         <div className="absolute top-2 right-2 flex flex-col gap-1.5 opacity-0 group-hover:opacity-100 transition-opacity">
           <button
@@ -220,7 +241,7 @@ export const VideoCard: React.FC<VideoCardProps> = ({ video }) => {
               toggleWatchLater(video.id, video);
             }}
             title={isWatchLater ? 'Remove from Watch Later' : 'Watch Later'}
-            className={`p-1.5 rounded-md backdrop-blur-md transition-colors ${
+            className={`p-1.5 rounded-md backdrop-blur-md transition-colors cursor-pointer ${
               isWatchLater
                 ? 'bg-blue-600 text-white'
                 : 'bg-black/70 hover:bg-black text-white'
@@ -230,13 +251,25 @@ export const VideoCard: React.FC<VideoCardProps> = ({ video }) => {
           </button>
 
           <button
+            id={`card-add-playlist-${video.id}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              setPlaylistModalVideo(video);
+            }}
+            title="Save to Playlist"
+            className="p-1.5 rounded-md bg-black/70 hover:bg-black text-white backdrop-blur-md transition-colors cursor-pointer"
+          >
+            <ListPlus className="w-3.5 h-3.5" />
+          </button>
+
+          <button
             id={`card-share-${video.id}`}
             onClick={(e) => {
               e.stopPropagation();
               setShareModalVideo(video);
             }}
             title="Share"
-            className="p-1.5 rounded-md bg-black/70 hover:bg-black text-white backdrop-blur-md transition-colors"
+            className="p-1.5 rounded-md bg-black/70 hover:bg-black text-white backdrop-blur-md transition-colors cursor-pointer"
           >
             <Share2 className="w-3.5 h-3.5" />
           </button>
@@ -345,6 +378,19 @@ export const VideoCard: React.FC<VideoCardProps> = ({ video }) => {
               >
                 <Play className="w-3.5 h-3.5" />
                 <span>{isLiked ? 'Unlike Video' : 'Like Video'}</span>
+              </button>
+
+              <button
+                id={`menu-playlist-${video.id}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setPlaylistModalVideo(video);
+                  setIsMenuOpen(false);
+                }}
+                className="w-full px-3 py-2 text-left text-xs text-gray-800 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-[#303030] flex items-center gap-2.5 cursor-pointer"
+              >
+                <ListPlus className="w-3.5 h-3.5" />
+                <span>Add to Playlist</span>
               </button>
 
               <button

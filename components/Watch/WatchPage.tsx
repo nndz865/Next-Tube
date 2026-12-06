@@ -17,6 +17,11 @@ import {
   Shield,
   Zap,
   Loader2,
+  RectangleHorizontal,
+  Repeat,
+  ListPlus,
+  Gauge,
+  Keyboard,
 } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
 import { CommentSection } from './CommentSection';
@@ -25,6 +30,7 @@ import { Video } from '@/types';
 import { useDeArrow } from '@/hooks/useDeArrow';
 import { formatCompactViews, formatExactViews } from '@/lib/youtube-views';
 import { Surface } from '@/components/common';
+import { PLAYBACK_RATES } from '@/lib/shortcuts';
 
 const RelatedVideoRow: React.FC<{
   video: Video;
@@ -145,14 +151,24 @@ export const WatchPage: React.FC = () => {
     watchLaterIds,
     toggleWatchLater,
     setShareModalVideo,
+    setPlaylistModalVideo,
     sponsorBlockSettings,
     openChannel,
     minimizeWatchToPopUp,
+    playbackPreferences,
+    updatePlaybackPreferences,
+    toggleTheaterMode,
+    dispatchPlayerCommand,
+    setIsShortcutsModalOpen,
+    setSearchQuery,
+    addSearchHistory,
+    setCurrentView,
   } = useApp();
 
   const { title: watchVideoTitle } = useDeArrow(activeVideo);
   const [isDescExpanded, setIsDescExpanded] = useState(false);
-  const [isAutoplay, setIsAutoplay] = useState(true);
+  const isAutoplay = playbackPreferences.autoplayNext;
+  const isTheaterMode = playbackPreferences.theaterMode;
   const [dynamicRelated, setDynamicRelated] = useState<Video[]>([]);
   const [isLoadingRelated, setIsLoadingRelated] = useState(false);
   const [liveDetails, setLiveDetails] = useState<Partial<Video> | null>(null);
@@ -399,25 +415,58 @@ export const WatchPage: React.FC = () => {
           </span>
         </div>
 
-        <button
-          onClick={minimizeWatchToPopUp}
-          className="text-xs text-gray-500 dark:text-gray-400 hover:text-gray-800 dark:hover:text-white hidden sm:flex items-center gap-1 cursor-pointer"
-        >
-          <span>Floating mode</span>
-          <ChevronDown className="w-3.5 h-3.5" />
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            id="watch-theater-mode-btn"
+            type="button"
+            onClick={toggleTheaterMode}
+            title={isTheaterMode ? 'Exit Theater mode (T)' : 'Theater mode (T)'}
+            className={`hidden lg:flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold border transition-colors cursor-pointer ${
+              isTheaterMode
+                ? 'accent-soft-bg accent-text accent-border'
+                : 'bg-[var(--bg-main)] hover:bg-[var(--bg-hover)] text-gray-700 dark:text-gray-200 border-[var(--border-default)]'
+            }`}
+          >
+            <RectangleHorizontal className="w-3.5 h-3.5" />
+            <span>{isTheaterMode ? 'Default view' : 'Theater'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setIsShortcutsModalOpen(true)}
+            title="Keyboard shortcuts (?)"
+            aria-label="Show keyboard shortcuts"
+            className="hidden sm:flex items-center justify-center p-1.5 rounded-full bg-[var(--bg-main)] hover:bg-[var(--bg-hover)] text-gray-600 dark:text-gray-300 border border-[var(--border-default)] cursor-pointer"
+          >
+            <Keyboard className="w-3.5 h-3.5" />
+          </button>
+        </div>
       </div>
 
-      <div className="flex flex-col lg:flex-row gap-6">
-        {/* MAIN COLUMN: Video Player & Details */}
-        <div className="flex-1 min-w-0">
-          {/* Integrated SponsorBlock YouTube Player */}
+      {/* Theater Mode Full-Width Player Stage */}
+      {isTheaterMode && (
+        <div className="w-full max-w-[1600px] mx-auto mb-5">
           <YouTubePlayer
-            key={activeVideo.id}
+            key={`theater-${activeVideo.id}`}
             video={activeVideo}
             settings={sponsorBlockSettings}
             onEnded={handleVideoEnded}
           />
+        </div>
+      )}
+
+      <div className="flex flex-col lg:flex-row gap-6">
+        {/* MAIN COLUMN: Video Player & Details */}
+        <div className="flex-1 min-w-0">
+          {/* Standard Mode Player */}
+          {!isTheaterMode && (
+            <YouTubePlayer
+              key={activeVideo.id}
+              video={activeVideo}
+              settings={sponsorBlockSettings}
+              onEnded={handleVideoEnded}
+            />
+          )}
 
           {/* Video Title */}
           <h1
@@ -521,14 +570,62 @@ export const WatchPage: React.FC = () => {
               <button
                 id="watch-save-btn"
                 onClick={() => toggleWatchLater(activeVideo.id, activeVideo)}
-                className={`flex items-center gap-2 px-3.5 py-2 rounded-full border border-gray-200 dark:border-[#383838] text-xs font-semibold transition-colors ${
+                className={`flex items-center gap-2 px-3.5 py-2 rounded-full border border-gray-200 dark:border-[#383838] text-xs font-semibold transition-colors cursor-pointer ${
                   isSaved
                     ? 'bg-blue-50 dark:bg-blue-950/40 text-blue-600 dark:text-blue-400 border-blue-200'
                     : 'bg-gray-100 dark:bg-[#272727] hover:bg-gray-200 dark:hover:bg-[#333] text-gray-800 dark:text-gray-200'
                 }`}
               >
                 {isSaved ? <BookmarkCheck className="w-4 h-4" /> : <Bookmark className="w-4 h-4" />}
-                <span>{isSaved ? 'Saved' : 'Save'}</span>
+                <span>{isSaved ? 'Saved' : 'Watch Later'}</span>
+              </button>
+
+              {/* Add to Playlist */}
+              <button
+                id="watch-add-playlist-btn"
+                type="button"
+                onClick={() => setPlaylistModalVideo(activeVideo)}
+                className="flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-gray-100 dark:bg-[#272727] hover:bg-gray-200 dark:hover:bg-[#333] border border-gray-200 dark:border-[#383838] text-xs font-semibold text-gray-800 dark:text-gray-200 transition-colors cursor-pointer"
+              >
+                <ListPlus className="w-4 h-4" />
+                <span>Playlist</span>
+              </button>
+
+              {/* Playback Speed Quick Control */}
+              <div className="flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-gray-100 dark:bg-[#272727] border border-gray-200 dark:border-[#383838] text-xs font-semibold text-gray-800 dark:text-gray-200">
+                <Gauge className="w-3.5 h-3.5 text-gray-500" />
+                <select
+                  aria-label="Playback speed"
+                  value={playbackPreferences.defaultPlaybackRate}
+                  onChange={(e) => {
+                    const rate = parseFloat(e.target.value);
+                    updatePlaybackPreferences({ defaultPlaybackRate: rate });
+                    dispatchPlayerCommand('set-rate', rate);
+                  }}
+                  className="bg-transparent text-xs font-semibold focus:outline-none cursor-pointer"
+                >
+                  {PLAYBACK_RATES.map((rate) => (
+                    <option key={rate} value={rate} className="bg-white dark:bg-[#181818]">
+                      {rate === 1 ? '1x' : `${rate}x`}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Loop Toggle */}
+              <button
+                id="watch-loop-btn"
+                type="button"
+                onClick={() => updatePlaybackPreferences({ loopVideo: !playbackPreferences.loopVideo })}
+                title={playbackPreferences.loopVideo ? 'Disable loop' : 'Loop video'}
+                aria-pressed={playbackPreferences.loopVideo}
+                className={`p-2 rounded-full border transition-colors cursor-pointer ${
+                  playbackPreferences.loopVideo
+                    ? 'accent-soft-bg accent-text accent-border'
+                    : 'bg-gray-100 dark:bg-[#272727] hover:bg-gray-200 dark:hover:bg-[#333] border-gray-200 dark:border-[#383838] text-gray-700 dark:text-gray-200'
+                }`}
+              >
+                <Repeat className="w-4 h-4" />
               </button>
             </div>
           </div>
@@ -569,6 +666,9 @@ export const WatchPage: React.FC = () => {
                     className="text-xs text-red-600 dark:text-red-400 hover:underline font-medium cursor-pointer"
                     onClick={(e) => {
                       e.stopPropagation();
+                      addSearchHistory(tag);
+                      setSearchQuery(tag);
+                      setCurrentView('home');
                     }}
                   >
                     #{tag.replace(/\s+/g, '')}
@@ -613,9 +713,10 @@ export const WatchPage: React.FC = () => {
               <span className="text-xs text-gray-500 dark:text-gray-400">Autoplay</span>
               <button
                 id="watch-toggle-autoplay-btn"
-                onClick={() => setIsAutoplay(!isAutoplay)}
-                className={`w-9 h-5 rounded-full transition-colors relative ${
-                  isAutoplay ? 'bg-blue-600' : 'bg-gray-300 dark:bg-[#404040]'
+                onClick={() => updatePlaybackPreferences({ autoplayNext: !isAutoplay })}
+                aria-label="Toggle autoplay next video"
+                className={`w-9 h-5 rounded-full transition-colors relative cursor-pointer ${
+                  isAutoplay ? 'accent-bg' : 'bg-gray-300 dark:bg-[#404040]'
                 }`}
               >
                 <div

@@ -1,0 +1,346 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import {
+  DEFAULT_PERSONALIZATION_SETTINGS,
+  DEFAULT_PLAYBACK_PREFERENCES,
+  normalizePersonalizationSettings,
+  normalizePlaybackPreferences,
+} from '@/lib/preferences';
+import { computeLocalRecommendations } from '@/lib/recommendations';
+import {
+  parseDurationToSeconds,
+  sortAndFilterVideos,
+  computeSmartCollections,
+  detectDuplicates,
+  deduplicateListByYoutubeId,
+} from '@/lib/library';
+import { createBackupPayload, validateAndParseBackup } from '@/lib/backup';
+import {
+  matchShortcutAction,
+  stepPlaybackRate,
+  isEditableElement,
+} from '@/lib/shortcuts';
+import { SponsorBlockService, DEFAULT_SPONSORBLOCK_SETTINGS } from '@/lib/sponsorblock';
+import { DeArrowService, extractCleanYouTubeId } from '@/lib/dearrow';
+import { formatCompactViews } from '@/lib/youtube-views';
+import type { Video } from '@/types';
+
+function makeVideo(overrides: Partial<Video> = {}): Video {
+  const id = overrides.id || 'yt-abc12345678';
+  const youtubeId = overrides.youtubeId || id.replace(/^yt-/, '');
+  return {
+    id,
+    youtubeId,
+    title: 'Sample Tech Tutorial',
+    description: 'Detailed walkthrough',
+    channelTitle: 'Dev Channel',
+    channelId: 'c-dev',
+    channelAvatar: '',
+    subscriberCount: '100K',
+    verified: true,
+    thumbnailUrl: `https://i.ytimg.com/vi/${youtubeId}/hqdefault.jpg`,
+    views: 50000,
+    likes: 2000,
+    dislikes: 10,
+    uploadedAt: '2 days ago',
+    duration: '12:30',
+    category: 'Tech',
+    tags: ['nextjs', 'react'],
+    commentsCount: 40,
+    ...overrides,
+  };
+}
+
+test('Preferences normalization sanitizes invalid fields and preserves valid ones', () => {
+  const norm = normalizePersonalizationSettings({
+    accentColor: 'violet',
+    density: 'compact',
+    reducedMotion: 'reduce',
+    sidebar: { showExploreTopics: false, showPlaylists: true },
+    categories: { pinned: ['Tech', 'Tech'], hidden: ['All', 'Food'], custom: ['Rust', '  '] },
+    homepageSections: [{ id: 'forYou', enabled: false }, { id: 'invalid' }],
+  });
+
+  assert.equal(norm.accentColor, 'violet');
+  assert.equal(norm.density, 'compact');
+  assert.equal(norm.reducedMotion, 'reduce');
+  assert.equal(norm.sidebar.showExploreTopics, false);
+  assert.deepEqual(norm.categories.pinned, ['Tech']);
+  assert.deepEqual(norm.categories.hidden, ['Food']); // 'All' cannot be hidden
+  assert.deepEqual(norm.categories.custom, ['Rust']);
+  assert.equal(norm.homepageSections.length, DEFAULT_PERSONALIZATION_SETTINGS.homepageSections.length);
+  assert.equal(norm.homepageSections[0].id, 'forYou');
+  assert.equal(norm.homepageSections[0].enabled, false);
+
+  const playNorm = normalizePlaybackPreferences({
+    defaultPlaybackRate: 1.4, // snaps to closest valid rate 1.5
+    defaultVolume: 150, // clamps to 100
+    theaterMode: true,
+    preferredQuality: 'invalid',
+  });
+  assert.equal(playNorm.defaultPlaybackRate, 1.5);
+  assert.equal(playNorm.defaultVolume, 100);
+  assert.equal(playNorm.theaterMode, true);
+  assert.equal(playNorm.preferredQuality, DEFAULT_PLAYBACK_PREFERENCES.preferredQuality);
+});
+
+test('Local recommendation engine ranks by subscriptions, likes, and searches without fake signals', () => {
+  const vTech = makeVideo({
+    id: 'yt-tech0000001',
+    title: 'Rust Systems Programming Deep Dive',
+    channelId: 'c-rust',
+    channelTitle: 'Rust Daily',
+    category: 'Tech',
+    tags: ['rust', 'systems'],
+  });
+  const vMusic = makeVideo({
+    id: 'yt-musi0000002',
+    title: 'Acoustic Guitar Session',
+    channelId: 'c-music',
+    channelTitle: 'Acoustic Lab',
+    category: 'Music',
+    tags: ['guitar'],
+  });
+  const vLikedRef = makeVideo({
+    id: 'yt-tech0000003',
+    title: 'Rust Async Runtime Explained',
+    channelId: 'c-rust',
+    channelTitle: 'Rust Daily',
+    category: 'Tech',
+    tags: ['rust'],
+  });
+
+  // Empty signals -> hasSignals false
+  const emptyRes = computeLocalRecommendations({
+    candidateVideos: [vTech, vMusic],
+    savedVideosMap: {},
+    historyVideoIds: [],
+    likedVideoIds: [],
+    watchLaterIds: [],
+    subscribedChannelIds: [],
+    searchHistory: [],
+  });
+  assert.equal(emptyRes.hasSignals, false);
+  assert.equal(emptyRes.videos.length, 0);
+
+  // With signals favoring Rust/Tech channel
+  const res = computeLocalRecommendations({
+    candidateVideos: [vMusic, vTech],
+    savedVideosMap: { [vLikedRef.id]: vLikedRef },
+    historyVideoIds: [vLikedRef.id],
+    likedVideoIds: [vLikedRef.id],
+    watchLaterIds: [],
+    subscribedChannelIds: ['c-rust'],
+    searchHistory: ['rust systems'],
+  });
+
+  assert.equal(res.hasSignals, true);
+  assert.equal(res.videos[0].id, vTech.id);
+  assert.ok(res.reasons[vTech.id]);
+});
+
+test('Library duration parser, sorting, filtering, smart collections, and duplicate detection', () => {
+  assert.equal(parseDurationToSeconds('4:12'), 252);
+  assert.equal(parseDurationToSeconds('1:05:30'), 3930);
+  assert.equal(parseDurationToSeconds('LIVE'), -1);
+  assert.equal(parseDurationToSeconds('Shorts'), 45);
+  assert.equal(parseDurationToSeconds('invalid'), 0);
+
+  const vShort = makeVideo({ id: 'yt-short111111', title: 'Alpha Short', duration: '2:30', views: 100 });
+  const vLong = makeVideo({ id: 'yt-long2222222', title: 'Zeta Documentary', duration: '45:00', views: 500000 });
+  const vLive = makeVideo({ id: 'yt-live3333333', title: 'Live News Broadcast', duration: 'LIVE', isLive: true, views: 9000 });
+
+  const sortedByTitle = sortAndFilterVideos([vLong, vShort, vLive], { sortBy: 'title-asc' });
+  assert.equal(sortedByTitle[0].id, vShort.id);
+
+  const onlyLong = sortAndFilterVideos([vLong, vShort, vLive], { durationFilter: 'long' });
+  assert.deepEqual(onlyLong.map((v) => v.id), [vLong.id]);
+
+  const onlyLive = sortAndFilterVideos([vLong, vShort, vLive], { durationFilter: 'live' });
+  assert.deepEqual(onlyLive.map((v) => v.id), [vLive.id]);
+
+  const smart = computeSmartCollections({
+    savedVideosMap: {
+      [vShort.id]: vShort,
+      [vLong.id]: vLong,
+      [vLive.id]: vLive,
+    },
+    historyVideoIds: [vShort.id],
+    likedVideoIds: [vLong.id],
+    watchLaterIds: [vLong.id, vLive.id],
+    watchProgressMap: {
+      [vLong.id]: { videoId: vLong.id, currentTime: 600, duration: 2700, updatedAt: Date.now() },
+    },
+  });
+
+  const smartIds = smart.map((s) => s.id);
+  assert.ok(smartIds.includes('smart-unfinished'));
+  assert.ok(smartIds.includes('smart-quick'));
+  assert.ok(smartIds.includes('smart-long'));
+  assert.ok(smartIds.includes('smart-unwatched-later'));
+  assert.ok(smartIds.includes('smart-live'));
+
+  // Duplicate detection across lists & canonical youtubeId
+  const vAlias = makeVideo({ id: 'v-alias', youtubeId: 'short111111', title: 'Alpha Short Copy' });
+  const savedMap = { [vShort.id]: vShort, [vAlias.id]: vAlias };
+  const dupReport = detectDuplicates({
+    historyVideoIds: [vShort.id, vAlias.id],
+    watchLaterIds: [vShort.id],
+    likedVideoIds: [],
+    playlists: [
+      {
+        id: 'pl-1',
+        title: 'Favorites',
+        folderId: null,
+        videoIds: [vShort.id, vShort.id],
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ],
+    savedVideosMap: savedMap,
+  });
+
+  assert.ok(dupReport.totalDuplicates >= 2);
+  const deduped = deduplicateListByYoutubeId([vShort.id, vAlias.id, vShort.id], savedMap);
+  assert.deepEqual(deduped, [vShort.id]);
+});
+
+test('Backup export and validated import handles V2, legacy V1, and rejects malicious/invalid payloads', () => {
+  const v1 = makeVideo({ id: 'yt-backup00001' });
+  const payload = createBackupPayload({
+    subscribedChannelIds: ['c-dev'],
+    channels: [],
+    likedVideoIds: [v1.id],
+    dislikedVideoIds: [],
+    watchLaterIds: [v1.id],
+    historyVideoIds: [v1.id],
+    searchHistoryEntries: [{ query: 'nextjs', searchedAt: 1000, count: 2, pinned: true }],
+    savedVideosMap: { [v1.id]: v1 },
+    playlists: [
+      {
+        id: 'pl-1',
+        title: 'Study',
+        folderId: 'fld-1',
+        videoIds: [v1.id],
+        createdAt: 100,
+        updatedAt: 200,
+      },
+      {
+        id: 'pl-orphan',
+        title: 'Orphan',
+        folderId: 'fld-missing',
+        videoIds: [],
+        createdAt: 100,
+        updatedAt: 200,
+      },
+    ],
+    playlistFolders: [{ id: 'fld-1', name: 'Learning', color: '#3b82f6', createdAt: 100, updatedAt: 200 }],
+    watchProgressMap: {
+      [v1.id]: { videoId: v1.id, currentTime: 120, duration: 750, updatedAt: 500 },
+    },
+    isDarkMode: true,
+    sponsorBlock: DEFAULT_SPONSORBLOCK_SETTINGS,
+    deArrow: { enabled: true, alternativeTitles: true, alternativeThumbnails: false },
+    personalization: DEFAULT_PERSONALIZATION_SETTINGS,
+    playback: DEFAULT_PLAYBACK_PREFERENCES,
+  });
+
+  const parsed = validateAndParseBackup(JSON.stringify(payload));
+  assert.equal(parsed.ok, true);
+  if (parsed.ok) {
+    assert.equal(parsed.summary.schemaVersion, 2);
+    assert.equal(parsed.summary.playlistsCount, 2);
+    assert.equal(parsed.summary.foldersCount, 1);
+    // Orphan folder reference should be sanitized to null
+    const orphan = parsed.data.playlists?.find((p) => p.id === 'pl-orphan');
+    assert.equal(orphan?.folderId, null);
+  }
+
+  // Legacy V1 backup compatibility
+  const legacyV1 = JSON.stringify({
+    version: '2.5.0',
+    exportedAt: '2026-01-01T00:00:00.000Z',
+    sponsorBlock: DEFAULT_SPONSORBLOCK_SETTINGS,
+    deArrow: { enabled: true, alternativeTitles: true, alternativeThumbnails: true },
+  });
+  const parsedV1 = validateAndParseBackup(legacyV1);
+  assert.equal(parsedV1.ok, true);
+  if (parsedV1.ok) {
+    assert.equal(parsedV1.summary.schemaVersion, 1);
+    assert.equal(parsedV1.data.deArrow?.enabled, true);
+  }
+
+  // Invalid JSON rejected
+  assert.equal(validateAndParseBackup('{not valid json').ok, false);
+  // Empty rejected
+  assert.equal(validateAndParseBackup('').ok, false);
+  // Unknown schema rejected
+  assert.equal(validateAndParseBackup(JSON.stringify({ hello: 'world' })).ok, false);
+  // Prototype pollution key stripped safely
+  const protoPayload = JSON.stringify({
+    app: 'NextTube',
+    schemaVersion: 2,
+    exportedAt: new Date().toISOString(),
+    data: {
+      savedVideosMap: JSON.parse('{"__proto__":{"id":"bad","title":"bad"}}'),
+    },
+  });
+  const protoResult = validateAndParseBackup(protoPayload);
+  assert.equal(protoResult.ok, true);
+  if (protoResult.ok) {
+    assert.equal(Object.keys(protoResult.data.savedVideosMap || {}).length, 0);
+  }
+});
+
+test('Keyboard shortcut matching, rate stepping, and editable element guard', () => {
+  assert.equal(matchShortcutAction({ key: '/' }), 'focus-search');
+  assert.equal(matchShortcutAction({ key: '?' }), 'open-shortcuts');
+  assert.equal(matchShortcutAction({ key: 'k' }), 'toggle-play');
+  assert.equal(matchShortcutAction({ key: ' ' }), 'toggle-play');
+  assert.equal(matchShortcutAction({ key: 'j' }), 'seek-back-10');
+  assert.equal(matchShortcutAction({ key: 'l' }), 'seek-forward-10');
+  assert.equal(matchShortcutAction({ key: 't' }), 'toggle-theater');
+  assert.equal(matchShortcutAction({ key: 'i' }), 'toggle-miniplayer');
+  assert.equal(matchShortcutAction({ key: 'm' }), 'toggle-mute');
+  assert.equal(matchShortcutAction({ key: 'f' }), 'toggle-fullscreen');
+  assert.equal(matchShortcutAction({ key: '<', shiftKey: true }), 'speed-down');
+  assert.equal(matchShortcutAction({ key: '>', shiftKey: true }), 'speed-up');
+  assert.equal(matchShortcutAction({ key: 'k', ctrlKey: true }), null);
+
+  assert.equal(stepPlaybackRate(1, 'up'), 1.25);
+  assert.equal(stepPlaybackRate(1, 'down'), 0.75);
+  assert.equal(stepPlaybackRate(2, 'up'), 2);
+  assert.equal(stepPlaybackRate(0.25, 'down'), 0.25);
+
+  assert.equal(isEditableElement({ tagName: 'INPUT' } as unknown as EventTarget), true);
+  assert.equal(isEditableElement({ tagName: 'TEXTAREA' } as unknown as EventTarget), true);
+  assert.equal(isEditableElement({ tagName: 'DIV', isContentEditable: true } as unknown as EventTarget), true);
+  assert.equal(isEditableElement({ tagName: 'BUTTON', isContentEditable: false } as unknown as EventTarget), false);
+});
+
+test('Existing core SponsorBlock, DeArrow, and view formatter regression checks', () => {
+  const seg = SponsorBlockService.shouldSkip(
+    12,
+    [{ category: 'sponsor', actionType: 'skip', segment: [10, 25], UUID: 'seg-1' }],
+    DEFAULT_SPONSORBLOCK_SETTINGS,
+    null
+  );
+  assert.equal(seg?.UUID, 'seg-1');
+
+  assert.equal(extractCleanYouTubeId('yt-dQw4w9WgXcQ'), 'dQw4w9WgXcQ');
+  assert.equal(extractCleanYouTubeId('https://youtu.be/dQw4w9WgXcQ'), 'dQw4w9WgXcQ');
+
+  const bestTitle = DeArrowService.selectBestTitle(
+    {
+      titles: [
+        { title: 'Lower Votes', original: false, votes: 2, locked: false, UUID: '1' },
+        { title: 'Locked Title', original: false, votes: 1, locked: true, UUID: '2' },
+      ],
+      thumbnails: [],
+    },
+    'Original'
+  );
+  assert.equal(bestTitle, 'Locked Title');
+  assert.ok(formatCompactViews(1500000).includes('1.5') || formatCompactViews(1500000).includes('1,5'));
+});

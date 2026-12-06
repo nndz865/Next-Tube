@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useMemo } from 'react';
 import {
   Video as VideoIcon,
   Search,
@@ -10,20 +10,29 @@ import {
   ThumbsUp,
   Clock,
   Trash2,
-  FolderOpen,
   Youtube,
   Sparkles,
   Link2,
   Film,
   Loader2,
   RefreshCw,
+  WifiOff,
+  AlertTriangle,
+  ArrowUpDown,
+  Filter,
 } from 'lucide-react';
 import { VideoCard } from './VideoCard';
 import { VideoCardSkeleton } from './VideoCardSkeleton';
 import { ShortsShelf } from './ShortsShelf';
+import {
+  ContinueWatchingShelf,
+  ForYouShelf,
+  SubscribedHighlightsShelf,
+} from './PersonalizedShelves';
 import { useApp } from '@/context/AppContext';
-import { Video } from '@/types';
+import { DurationFilter, LibrarySortOption, Video } from '@/types';
 import { filterFreshVideos } from '@/lib/video-freshness';
+import { sortAndFilterVideos } from '@/lib/library';
 
 interface VideoGridProps {
   isLoading?: boolean;
@@ -57,10 +66,31 @@ export const VideoGrid: React.FC<VideoGridProps> = ({
     fetchTrendingVideos,
     loadMoreVideos,
     isFetchingMore,
+    feedError,
+    retryCurrentFeed,
+    isOnline,
+    searchHistory,
+    addSearchHistory,
+    personalization,
   } = useApp();
 
   const [directUrlInput, setDirectUrlInput] = useState<string>('');
   const [isDirectLoading, setIsDirectLoading] = useState<boolean>(false);
+  const [sortBy, setSortBy] = useState<LibrarySortOption>('recent');
+  const [durationFilter, setDurationFilter] = useState<DurationFilter>('all');
+  const [localFilterText, setLocalFilterText] = useState<string>('');
+
+  const isCompact = personalization.density === 'compact';
+  const gridColsClass = isCompact
+    ? 'grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6 gap-x-3 gap-y-5'
+    : 'grid grid-cols-1 sm:grid-cols-2 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-x-4 gap-y-8';
+
+  const supportsSortFilter =
+    Boolean(searchQuery.trim()) ||
+    currentView === 'history' ||
+    currentView === 'watchLater' ||
+    currentView === 'liked' ||
+    currentView === 'trending';
 
   // Video resolver for saved lists (history, watch later, liked)
   const resolveVideo = (id: string): Video | undefined => {
@@ -267,6 +297,18 @@ export const VideoGrid: React.FC<VideoGridProps> = ({
     }
   }
 
+  // Apply interactive sort & filter controls on search, history, watchLater, liked, trending views
+  if (supportsSortFilter) {
+    displayedVideos = sortAndFilterVideos(displayedVideos, {
+      query: localFilterText,
+      sortBy,
+      durationFilter,
+    });
+  }
+
+  const isPersonalizedHome =
+    currentView === 'home' && !searchQuery.trim() && selectedCategory === 'All';
+
   // Prevent false empty state flashes:
   // Skeletons are shown when loading is active on home feed, or while searching/filtering if content is still being fetched
   const shouldShowLoading = propLoading !== undefined
@@ -283,7 +325,43 @@ export const VideoGrid: React.FC<VideoGridProps> = ({
   };
 
   return (
-    <div className="p-4 sm:p-6 w-full max-w-[1920px] mx-auto min-h-[calc(100vh-8rem)]">
+    <div
+      className={`${
+        isCompact ? 'p-3 sm:p-4' : 'p-4 sm:p-6'
+      } w-full max-w-[1920px] mx-auto min-h-[calc(100vh-8rem)]`}
+    >
+      {/* Offline or Discovery Service Error Banner */}
+      {(!isOnline || feedError) && (
+        <div
+          id="feed-status-banner"
+          role="status"
+          className="mb-4 px-4 py-3 rounded-[var(--radius-card)] bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/50 flex flex-wrap items-center justify-between gap-3 text-xs"
+        >
+          <div className="flex items-center gap-2.5 text-amber-900 dark:text-amber-200">
+            {!isOnline ? (
+              <WifiOff className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
+            ) : (
+              <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
+            )}
+            <span className="font-medium">
+              {!isOnline
+                ? 'You are offline. Local Library, History, Watch Later, and cached pages remain accessible.'
+                : feedError}
+            </span>
+          </div>
+          {isOnline && (
+            <button
+              type="button"
+              onClick={() => retryCurrentFeed()}
+              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-semibold transition-colors cursor-pointer"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>Retry</span>
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Header for specialized views */}
       {pageTitle && (
         <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-5 mb-5 border-b border-gray-200 dark:border-[#272727] gap-3">
@@ -297,36 +375,91 @@ export const VideoGrid: React.FC<VideoGridProps> = ({
                 {shouldShowLoading ? (
                   <span className="inline-flex items-center gap-1.5 text-blue-600 dark:text-blue-400 font-medium">
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    {isSearchActive ? `Mencari video untuk "${searchQuery}"...` : 'Memuat video...'}
+                    {isSearchActive ? `Searching videos for "${searchQuery}"...` : 'Loading videos...'}
                   </span>
                 ) : (
-                  `${displayedVideos.length} ${displayedVideos.length === 1 ? 'video' : 'videos'} ditemukan`
+                  `${displayedVideos.length} ${displayedVideos.length === 1 ? 'video' : 'videos'}`
                 )}
               </p>
             </div>
           </div>
 
-          {currentView === 'history' && historyVideoIds.length > 0 && (
-            <button
-              id="clear-watch-history-btn"
-              onClick={clearHistory}
-              className="flex items-center gap-2 px-3 py-1.5 text-xs font-semibold text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 rounded-xl transition-colors"
-            >
-              <Trash2 className="w-4 h-4" />
-              <span>Clear History</span>
-            </button>
-          )}
+          <div className="flex items-center gap-2 flex-wrap">
+            {currentView === 'history' && historyVideoIds.length > 0 && (
+              <button
+                id="clear-watch-history-btn"
+                onClick={clearHistory}
+                className="flex items-center gap-2 px-3 py-1.5 text-xs font-semibold text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 rounded-xl transition-colors cursor-pointer"
+              >
+                <Trash2 className="w-4 h-4" />
+                <span>Clear History</span>
+              </button>
+            )}
 
-          {currentView === 'yourVideos' && (
-            <button
-              id="your-videos-upload-btn"
-              onClick={() => setIsUploadModalOpen(true)}
-              className="flex items-center gap-2 px-4 py-2 text-xs font-semibold bg-red-600 hover:bg-red-700 text-white rounded-xl shadow-xs transition-colors"
+            {currentView === 'yourVideos' && (
+              <button
+                id="your-videos-upload-btn"
+                onClick={() => setIsUploadModalOpen(true)}
+                className="flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white rounded-xl shadow-xs transition-colors cursor-pointer accent-bg"
+              >
+                <VideoIcon className="w-4 h-4" />
+                <span>Upload New Video</span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Sort & Filter Bar for Search, Trending, History, Watch Later, Liked */}
+      {supportsSortFilter && !shouldShowLoading && (
+        <div className="flex flex-wrap items-center justify-between gap-2.5 mb-5 p-2.5 rounded-[var(--radius-card)] bg-[var(--bg-secondary)] border border-[var(--border-default)]">
+          <div className="flex items-center gap-2 flex-wrap flex-1 min-w-[180px]">
+            <div className="relative flex-1 max-w-xs min-w-[160px]">
+              <Search className="w-3.5 h-3.5 text-gray-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={localFilterText}
+                onChange={(e) => setLocalFilterText(e.target.value)}
+                placeholder="Filter these results..."
+                aria-label="Filter displayed videos"
+                className="w-full pl-8 pr-2.5 py-1.5 text-xs rounded-lg bg-[var(--bg-main)] border border-[var(--border-default)] text-gray-900 dark:text-white placeholder-gray-400 focus:outline-none focus:border-[var(--accent)]"
+              />
+            </div>
+
+            <div className="inline-flex items-center gap-1.5">
+              <Filter className="w-3.5 h-3.5 text-gray-400" />
+              <select
+                value={durationFilter}
+                onChange={(e) => setDurationFilter(e.target.value as DurationFilter)}
+                aria-label="Filter by duration"
+                className="px-2.5 py-1.5 text-xs rounded-lg bg-[var(--bg-main)] border border-[var(--border-default)] text-gray-800 dark:text-gray-200 focus:outline-none"
+              >
+                <option value="all">Any length</option>
+                <option value="short">Short (&lt; 5m)</option>
+                <option value="medium">Medium (5-20m)</option>
+                <option value="long">Long (20m+)</option>
+                <option value="live">Live</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="inline-flex items-center gap-1.5">
+            <ArrowUpDown className="w-3.5 h-3.5 text-gray-400" />
+            <select
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as LibrarySortOption)}
+              aria-label="Sort videos"
+              className="px-2.5 py-1.5 text-xs rounded-lg bg-[var(--bg-main)] border border-[var(--border-default)] text-gray-800 dark:text-gray-200 focus:outline-none"
             >
-              <VideoIcon className="w-4 h-4" />
-              <span>Upload New Video</span>
-            </button>
-          )}
+              <option value="recent">Default / Recent</option>
+              <option value="views-desc">Most Viewed</option>
+              <option value="title-asc">Title (A-Z)</option>
+              <option value="title-desc">Title (Z-A)</option>
+              <option value="duration-asc">Shortest First</option>
+              <option value="duration-desc">Longest First</option>
+              <option value="channel-asc">Channel (A-Z)</option>
+            </select>
+          </div>
         </div>
       )}
 
@@ -335,7 +468,7 @@ export const VideoGrid: React.FC<VideoGridProps> = ({
         <div
           id="video-grid-skeletons"
           aria-label="Loading YouTube videos..."
-          className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-x-4 gap-y-8"
+          className={gridColsClass}
         >
           {Array.from({ length: skeletonCount }).map((_, index) => (
             <VideoCardSkeleton key={`skeleton-${index}`} id={`video-skeleton-${index}`} />
@@ -343,37 +476,44 @@ export const VideoGrid: React.FC<VideoGridProps> = ({
         </div>
       ) : displayedVideos.length > 0 ? (
         <div className="flex flex-col gap-8">
-          {currentView === 'home' && !searchQuery && shorts && shorts.length > 0 ? (
+          {isPersonalizedHome ? (
             <div className="flex flex-col gap-6">
-              {/* Top batch of home videos */}
-              <div
-                id="video-grid-list-top"
-                className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-x-4 gap-y-8 animate-in fade-in duration-150"
-              >
-                {displayedVideos.slice(0, Math.min(displayedVideos.length, 6)).map((video, index) => (
-                  <VideoCard key={`grid-top-${video.id}-${index}`} video={video} />
-                ))}
-              </div>
-
-              {/* YouTube Shorts Shelf on Home (like real YouTube) */}
-              <ShortsShelf shorts={shorts} />
-
-              {/* Remaining home videos */}
-              {displayedVideos.length > 6 && (
-                <div
-                  id="video-grid-list-bottom"
-                  className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-x-4 gap-y-8 animate-in fade-in duration-150"
-                >
-                  {displayedVideos.slice(6).map((video, index) => (
-                    <VideoCard key={`grid-bottom-${video.id}-${index + 6}`} video={video} />
-                  ))}
-                </div>
-              )}
+              {personalization.homepageSections
+                .filter((sec) => sec.enabled)
+                .map((sec) => {
+                  switch (sec.id) {
+                    case 'continueWatching':
+                      return <ContinueWatchingShelf key="home-sec-cw" />;
+                    case 'forYou':
+                      return <ForYouShelf key="home-sec-foryou" />;
+                    case 'subscribedHighlights':
+                      return <SubscribedHighlightsShelf key="home-sec-subs" />;
+                    case 'shorts':
+                      return shorts && shorts.length > 0 ? (
+                        <ShortsShelf key="home-sec-shorts" shorts={shorts} />
+                      ) : null;
+                    case 'trendingFeed':
+                      return (
+                        <div key="home-sec-feed" className="flex flex-col gap-4">
+                          <div
+                            id="video-grid-list-top"
+                            className={`${gridColsClass} animate-in fade-in duration-150`}
+                          >
+                            {displayedVideos.map((video, index) => (
+                              <VideoCard key={`grid-home-${video.id}-${index}`} video={video} />
+                            ))}
+                          </div>
+                        </div>
+                      );
+                    default:
+                      return null;
+                  }
+                })}
             </div>
           ) : (
             <div
               id="video-grid-list"
-              className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-x-4 gap-y-8 animate-in fade-in duration-150"
+              className={`${gridColsClass} animate-in fade-in duration-150`}
             >
               {displayedVideos.map((video, index) => (
                 <VideoCard key={`grid-${video.id}-${index}`} video={video} />
@@ -387,18 +527,18 @@ export const VideoGrid: React.FC<VideoGridProps> = ({
               <button
                 id="load-more-recommendations-btn"
                 onClick={() => loadMoreVideos()}
-                disabled={isFetchingMore}
-                className="flex items-center gap-2.5 px-6 py-3 bg-[var(--bg-secondary)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] text-sm font-semibold rounded-[var(--radius-card)] border border-[var(--border-default)] shadow-xs hover:shadow-md transition-all active:scale-95 disabled:opacity-60"
+                disabled={isFetchingMore || !isOnline}
+                className="flex items-center gap-2.5 px-6 py-3 bg-[var(--bg-secondary)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] text-sm font-semibold rounded-[var(--radius-card)] border border-[var(--border-default)] shadow-xs hover:shadow-md transition-all active:scale-95 disabled:opacity-60 cursor-pointer"
               >
                 {isFetchingMore ? (
                   <>
-                    <Loader2 className="w-4 h-4 animate-spin text-red-600" />
-                    <span>Memuat rekomendasi baru...</span>
+                    <Loader2 className="w-4 h-4 animate-spin accent-text" />
+                    <span>Loading more recommendations...</span>
                   </>
                 ) : (
                   <>
                     <Sparkles className="w-4 h-4 text-amber-500" />
-                    <span>Muat Lebih Banyak Rekomendasi</span>
+                    <span>Load More Recommendations</span>
                   </>
                 )}
               </button>
@@ -406,27 +546,75 @@ export const VideoGrid: React.FC<VideoGridProps> = ({
           )}
         </div>
       ) : (
-        /* Empty State */
-        <div className="flex flex-col items-center justify-center py-16 text-center px-4 max-w-lg mx-auto">
-          <div className="w-16 h-16 rounded-full bg-red-50 dark:bg-red-950/30 flex items-center justify-center text-red-600 mb-4">
-            <Youtube className="w-8 h-8" />
+        /* Enhanced Empty State */
+        <div className="flex flex-col items-center justify-center py-14 text-center px-4 max-w-lg mx-auto">
+          <div className="w-16 h-16 rounded-full accent-soft-bg accent-text flex items-center justify-center mb-4">
+            {!isOnline ? <WifiOff className="w-8 h-8" /> : <Youtube className="w-8 h-8" />}
           </div>
           <h3 className="text-lg font-semibold text-gray-800 dark:text-gray-200 mb-1">
-            {searchQuery ? `No direct match for "${searchQuery}"` : 'No videos found'}
+            {localFilterText || durationFilter !== 'all'
+              ? 'No videos match your current filters'
+              : searchQuery
+              ? `No direct match for "${searchQuery}"`
+              : !isOnline
+              ? 'You are offline'
+              : 'No videos found'}
           </h3>
-          <p className="text-xs text-gray-500 dark:text-gray-400 mb-6">
-            {searchQuery
-              ? 'You can search any keyword or paste any YouTube video link below to play it immediately.'
+          <p className="text-xs text-gray-500 dark:text-gray-400 mb-5 leading-relaxed">
+            {localFilterText || durationFilter !== 'all'
+              ? 'Try clearing your filter keyword or switching duration to "Any length".'
+              : searchQuery
+              ? 'Try a different search keyword, pick a recent search below, or paste any YouTube video URL/ID to play directly.'
               : currentView === 'liked'
-              ? 'Videos you like will show up here.'
+              ? 'Videos you like will be saved locally here.'
               : currentView === 'watchLater'
-              ? 'Videos added to your Watch Later playlist will appear here.'
+              ? 'Videos added to your Watch Later list will appear here.'
+              : currentView === 'history'
+              ? 'Videos you watch will be tracked privately on this device.'
               : 'There are no videos in this section yet.'}
           </p>
 
+          {(localFilterText || durationFilter !== 'all') && (
+            <button
+              type="button"
+              onClick={() => {
+                setLocalFilterText('');
+                setDurationFilter('all');
+                setSortBy('recent');
+              }}
+              className="mb-5 px-4 py-1.5 rounded-full text-xs font-semibold text-white accent-bg cursor-pointer"
+            >
+              Reset Filters
+            </button>
+          )}
+
+          {/* Recently Searched Quick Chips */}
+          {searchHistory.length > 0 && (
+            <div className="w-full mb-5">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-gray-400 mb-2">
+                Try a recent search
+              </p>
+              <div className="flex flex-wrap items-center justify-center gap-1.5">
+                {searchHistory.slice(0, 6).map((kw) => (
+                  <button
+                    key={`empty-kw-${kw}`}
+                    type="button"
+                    onClick={() => {
+                      addSearchHistory(kw);
+                      setSearchQuery(kw);
+                    }}
+                    className="px-3 py-1 rounded-full text-xs bg-[var(--bg-secondary)] border border-[var(--border-default)] text-gray-700 dark:text-gray-300 hover:border-[var(--accent)] hover:text-[var(--accent)] transition-colors cursor-pointer"
+                  >
+                    {kw}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
           {/* Direct YouTube Video Link Input */}
-          <form onSubmit={handleDirectPlay} className="w-full mb-6">
-            <div className="flex items-center bg-gray-100 dark:bg-[#202020] border border-gray-300 dark:border-[#383838] rounded-xl p-1.5 focus-within:border-red-500 transition-colors">
+          <form onSubmit={handleDirectPlay} className="w-full mb-5">
+            <div className="flex items-center bg-gray-100 dark:bg-[#202020] border border-gray-300 dark:border-[#383838] rounded-xl p-1.5 focus-within:border-[var(--accent)] transition-colors">
               <Link2 className="w-4 h-4 text-gray-400 ml-2 shrink-0" />
               <input
                 type="text"
@@ -438,24 +626,36 @@ export const VideoGrid: React.FC<VideoGridProps> = ({
               <button
                 type="submit"
                 disabled={isDirectLoading || !directUrlInput.trim()}
-                className="px-4 py-1.5 bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white text-xs font-semibold rounded-lg shrink-0 transition-colors"
+                className="px-4 py-1.5 accent-bg disabled:opacity-50 text-white text-xs font-semibold rounded-lg shrink-0 transition-colors cursor-pointer"
               >
                 {isDirectLoading ? 'Loading...' : 'Play'}
               </button>
             </div>
           </form>
 
-          <button
-            id="empty-state-reset-btn"
-            onClick={() => {
-              setCurrentView('home');
-              setSelectedCategory('All');
-              setSearchQuery('');
-            }}
-            className="px-5 py-2 bg-gray-200 hover:bg-gray-300 dark:bg-[#282828] dark:hover:bg-[#353535] text-gray-800 dark:text-gray-200 text-xs font-semibold rounded-full shadow-xs transition-colors"
-          >
-            Back to Home Feed
-          </button>
+          <div className="flex items-center gap-2">
+            {feedError && isOnline && (
+              <button
+                type="button"
+                onClick={() => retryCurrentFeed()}
+                className="px-4 py-2 accent-bg text-white text-xs font-semibold rounded-full shadow-xs transition-colors inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Retry</span>
+              </button>
+            )}
+            <button
+              id="empty-state-reset-btn"
+              onClick={() => {
+                setCurrentView('home');
+                setSelectedCategory('All');
+                setSearchQuery('');
+              }}
+              className="px-5 py-2 bg-gray-200 hover:bg-gray-300 dark:bg-[#282828] dark:hover:bg-[#353535] text-gray-800 dark:text-gray-200 text-xs font-semibold rounded-full shadow-xs transition-colors cursor-pointer"
+            >
+              Back to Home Feed
+            </button>
+          </div>
         </div>
       )}
     </div>
