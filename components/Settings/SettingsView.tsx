@@ -843,7 +843,7 @@ export const SettingsView: React.FC = () => {
 
                 <div className="flex items-center gap-2 shrink-0">
                   <button
-                    onClick={() => handleCopyLink('https://whatsapp.com/channel/0029Vb6ukqnHQbS4mKP0j80L', 'WhatsApp')}
+                    onClick={() => handleCopyLink('https://whatsapp.com/channel/0029Vb7vOOyLY6cyTRQF1M06', 'WhatsApp')}
                     className="p-2 rounded-xl border border-gray-200 dark:border-[#333] hover:bg-gray-100 dark:hover:bg-[#252525] text-gray-700 dark:text-gray-300 transition-colors cursor-pointer"
                     title="Salin Tautan"
                     aria-label="Salin Tautan WhatsApp"
@@ -855,7 +855,7 @@ export const SettingsView: React.FC = () => {
                     )}
                   </button>
                   <a
-                    href="https://whatsapp.com/channel/0029Vb6ukqnHQbS4mKP0j80L"
+                    href="https://whatsapp.com/channel/0029Vb7vOOyLY6cyTRQF1M06"
                     target="_blank"
                     rel="noopener noreferrer"
                     className="px-3.5 py-1.5 rounded-xl bg-gray-900 hover:bg-black text-white dark:bg-white dark:hover:bg-gray-100 dark:text-black font-semibold text-xs transition-colors inline-flex items-center gap-1.5 shadow-xs"
