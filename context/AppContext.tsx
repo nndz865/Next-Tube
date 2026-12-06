@@ -6,6 +6,7 @@ import {
   Channel,
   Comment,
   User,
+  LocalProfile,
   NotificationItem,
   PageView,
   SponsorBlockSettings,
@@ -36,6 +37,7 @@ import {
 } from '@/lib/preferences';
 import { deduplicateListByYoutubeId } from '@/lib/library';
 import { BackupPayloadV2, createBackupPayload } from '@/lib/backup';
+import { ProfileProvider, useProfile } from './ProfileContext';
 
 export type PlayerCommandType =
   | 'toggle-play'
@@ -53,6 +55,12 @@ export interface PlayerCommand {
 interface AppContextType {
   user: User | null;
   setUser: (user: User | null) => void;
+  profiles: LocalProfile[];
+  createLocalProfile: (input: { name: string; avatar?: string; handle?: string }) => LocalProfile | null;
+  updateLocalProfile: (partial: Partial<LocalProfile>) => void;
+  switchLocalProfile: (profileId: string) => void;
+  deleteLocalProfile: (profileId: string) => void;
+  resetLocalProfile: () => void;
   signInDemoUser: () => void;
   signOut: () => void;
   isLoginModalOpen: boolean;
@@ -258,9 +266,21 @@ const INITIAL_NOTIFICATIONS: NotificationItem[] = [
 
 const AppContext = createContext<AppContextType | undefined>(undefined);
 
-export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [user, setUser] = useState<User | null>(DEFAULT_USER);
-  const [isLoginModalOpen, setIsLoginModalOpen] = useState(false);
+const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const {
+    user,
+    setUser,
+    profiles,
+    createLocalProfile,
+    updateLocalProfile,
+    switchLocalProfile,
+    deleteLocalProfile,
+    resetLocalProfile,
+    signInDemoUser,
+    signOut,
+    isLoginModalOpen,
+    setIsLoginModalOpen,
+  } = useProfile();
   const [videos, setVideos] = useState<Video[]>(INITIAL_VIDEOS);
   const [shorts, setShorts] = useState<Video[]>(INITIAL_SHORTS);
   const [searchResults, setSearchResults] = useState<Video[]>([]);
@@ -1259,15 +1279,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
   }, [selectedCategory, searchQuery]);
 
-  const signInDemoUser = () => {
-    setUser(DEFAULT_USER);
-    setIsLoginModalOpen(false);
-  };
-
-  const signOut = () => {
-    setUser(null);
-  };
-
   const toggleSidebar = () => {
     setIsSidebarOpen((prev) => !prev);
   };
@@ -1904,6 +1915,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       value={{
         user,
         setUser,
+        profiles,
+        createLocalProfile,
+        updateLocalProfile,
+        switchLocalProfile,
+        deleteLocalProfile,
+        resetLocalProfile,
         signInDemoUser,
         signOut,
         isLoginModalOpen,
@@ -2040,6 +2057,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     </AppContext.Provider>
   );
 };
+
+export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => (
+  <ProfileProvider>
+    <AppProviderInner>{children}</AppProviderInner>
+  </ProfileProvider>
+);
 
 export const useApp = () => {
   const context = useContext(AppContext);
