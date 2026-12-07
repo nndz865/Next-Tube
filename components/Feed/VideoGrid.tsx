@@ -500,7 +500,11 @@ export const VideoGrid: React.FC<VideoGridProps> = ({
                             className={`${gridColsClass} animate-in fade-in duration-150`}
                           >
                             {displayedVideos.map((video, index) => (
-                              <VideoCard key={`grid-home-${video.id}-${index}`} video={video} />
+                              <VideoCard
+                                key={`grid-home-${video.id}-${index}`}
+                                video={video}
+                                priority={index < 4}
+                              />
                             ))}
                           </div>
                         </div>
@@ -516,7 +520,7 @@ export const VideoGrid: React.FC<VideoGridProps> = ({
               className={`${gridColsClass} animate-in fade-in duration-150`}
             >
               {displayedVideos.map((video, index) => (
-                <VideoCard key={`grid-${video.id}-${index}`} video={video} />
+                <VideoCard key={`grid-${video.id}-${index}`} video={video} priority={index < 4} />
               ))}
             </div>
           )}

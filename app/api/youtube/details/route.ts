@@ -4,16 +4,17 @@ import { parseYouTubeViews } from '@/lib/youtube-views';
 import { safeFetchYouTube } from '@/lib/youtube-fetch';
 import { getVideoDetailsViaInnerTube } from '@/lib/youtube-innertube';
 import { INITIAL_VIDEOS } from '@/data/videos';
+import { parseValidYouTubeVideoId } from '@/lib/api-security';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const rawId = searchParams.get('videoId') || searchParams.get('id') || '';
-  const videoId = rawId.replace(/^yt-/, '').replace(/^short-yt-/, '').trim();
+  const videoId = parseValidYouTubeVideoId(rawId);
 
   if (!videoId) {
-    return NextResponse.json({ error: 'Video ID is required' }, { status: 400 });
+    return NextResponse.json({ error: 'Valid 11-character videoId is required' }, { status: 400 });
   }
 
   // 1. Tier 1: InnerTube API (Fastest, highest accuracy, genuine channel avatar & real subscribers)

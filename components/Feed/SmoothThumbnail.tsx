@@ -9,6 +9,7 @@ interface SmoothThumbnailProps {
   className?: string;
   aspectRatioClass?: string;
   youtubeId?: string;
+  priority?: boolean;
 }
 
 export const SmoothThumbnail: React.FC<SmoothThumbnailProps> = ({
@@ -18,23 +19,25 @@ export const SmoothThumbnail: React.FC<SmoothThumbnailProps> = ({
   className = '',
   aspectRatioClass = 'aspect-video',
   youtubeId,
+  priority = false,
 }) => {
   const initialSrc = src || fallbackSrc || '';
-  const [errorSrc, setErrorSrc] = useState<string | null>(null);
+  const [errorStep, setErrorStep] = useState<number>(0);
   const [isLoaded, setIsLoaded] = useState<boolean>(false);
 
-  const displaySrc = errorSrc || initialSrc;
+  let displaySrc: string | null = initialSrc;
+  if (errorStep === 1) {
+    displaySrc = youtubeId
+      ? `https://i.ytimg.com/vi/${youtubeId}/hqdefault.jpg`
+      : fallbackSrc || null;
+  } else if (errorStep === 2) {
+    displaySrc = fallbackSrc && fallbackSrc !== initialSrc ? fallbackSrc : null;
+  } else if (errorStep >= 3) {
+    displaySrc = null;
+  }
 
   const handleError = () => {
-    if (youtubeId && displaySrc && !displaySrc.includes('hqdefault')) {
-      setErrorSrc(`https://i.ytimg.com/vi/${youtubeId}/hqdefault.jpg`);
-    } else if (fallbackSrc && displaySrc !== fallbackSrc) {
-      setErrorSrc(fallbackSrc);
-    } else {
-      setErrorSrc(
-        `https://picsum.photos/seed/${encodeURIComponent(alt || youtubeId || 'thumb')}/640/360`
-      );
-    }
+    setErrorStep((prev) => (prev < 3 ? prev + 1 : 3));
   };
 
   return (
@@ -42,19 +45,21 @@ export const SmoothThumbnail: React.FC<SmoothThumbnailProps> = ({
       {/* Animated Shimmer Skeleton Placeholder */}
       <div
         className={`absolute inset-0 bg-gradient-to-r from-gray-200 via-gray-100 to-gray-200 dark:from-[#181818] dark:via-[#252525] dark:to-[#181818] bg-[length:200%_100%] animate-[shimmer_1.5s_infinite] transition-opacity duration-700 ${
-          isLoaded ? 'opacity-0 pointer-events-none' : 'opacity-100'
+          isLoaded || !displaySrc ? 'opacity-0 pointer-events-none' : 'opacity-100'
         }`}
       />
 
-      {/* Smooth Image with progressive fade-in */}
-      {displaySrc && (
+      {/* Smooth Image with progressive fade-in and bounded error fallback */}
+      {displaySrc ? (
         // eslint-disable-next-line @next/next/no-img-element
         <img
           src={displaySrc}
           alt={alt}
           onLoad={() => setIsLoaded(true)}
           onError={handleError}
-          loading="lazy"
+          loading={priority ? 'eager' : 'lazy'}
+          decoding="async"
+          fetchPriority={priority ? 'high' : 'auto'}
           referrerPolicy="no-referrer"
           className={`w-full h-full object-cover transition-all duration-500 ease-out ${
             isLoaded
@@ -62,6 +67,10 @@ export const SmoothThumbnail: React.FC<SmoothThumbnailProps> = ({
               : 'opacity-0 blur-xs scale-98'
           } ${className}`}
         />
+      ) : (
+        <div className="w-full h-full flex items-center justify-center bg-neutral-900 text-neutral-500 text-xs font-medium px-3 text-center">
+          <span className="line-clamp-2">{alt || 'Thumbnail unavailable'}</span>
+        </div>
       )}
     </div>
   );

@@ -152,8 +152,19 @@ Next-Tube/
 | `/api/youtube/shorts` | Mengambil daftar video vertikal Shorts |
 | `/api/youtube/suggest` | Menyediakan saran kata kunci pencarian secara real-time |
 | `/api/youtube/live` | Mengambil konten siaran langsung |
-| `/api/sponsorblock` | Proxy lokal untuk segmen skip SponsorBlock (`sponsor.ajay.app`) |
-| `/api/dearrow/branding` | Proxy lokal untuk judul dan thumbnail komunitas DeArrow |
+| `/api/sponsorblock` | Proxy lokal untuk segmen skip SponsorBlock (`sponsor.ajay.app`) dengan validasi ID |
+| `/api/dearrow/branding` | Proxy lokal untuk judul dan thumbnail komunitas DeArrow dengan validasi ID |
+| `/api/health` | Endpoint pemantauan kesehatan (*uptime healthcheck*) tanpa eksposur data sensitif |
+
+---
+
+## Dokumentasi Operasional & Produk
+
+- **Privasi & Ketentuan**: Halaman `/privacy` dan `/terms` tersedia langsung di dalam aplikasi.
+- **Panduan Deployment & Rollback**: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)
+- **Keamanan & Privasi**: [docs/SECURITY.md](docs/SECURITY.md)
+- **Roadmap 90 Hari**: [docs/ROADMAP.md](docs/ROADMAP.md)
+- **Catatan Rilis**: [CHANGELOG.md](CHANGELOG.md)
 
 ---
 
@@ -193,6 +204,7 @@ Next-Tube/
 | `bun run build` | Membangun aplikasi untuk produksi (`next build`) |
 | `bun run start` | Menjalankan hasil build produksi (`next start`) |
 | `bun run lint` | Memeriksa kualitas kode menggunakan ESLint (`eslint .`) |
+| `npm test` | Menjalankan rangkaian unit & regression test (`node:test`) |
 | `bun run clean` | Membersihkan cache build Next.js (`next clean`) |
 
 ---

@@ -1,12 +1,16 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { parseValidYouTubeVideoId } from '@/lib/api-security';
 
 // Server-side proxy for SponsorBlock API to ensure reliability and bypass any browser CORS restrictions
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
-  const videoID = searchParams.get('videoID');
+  const videoID = parseValidYouTubeVideoId(searchParams.get('videoID'));
 
   if (!videoID) {
-    return NextResponse.json({ error: 'videoID query parameter is required', segments: [] }, { status: 400 });
+    return NextResponse.json(
+      { error: 'Valid 11-character videoID query parameter is required', segments: [] },
+      { status: 400 }
+    );
   }
 
   try {
@@ -18,18 +22,21 @@ export async function GET(req: NextRequest) {
     const res = await fetch(url, {
       method: 'GET',
       headers: {
-        'User-Agent': 'NextTube/2.5.0 (https://nexttube.app)',
+        'User-Agent': 'NextTube/2.6.0',
         Accept: 'application/json',
       },
       signal: controller.signal,
-      cache: 'no-store',
+      next: { revalidate: 300 },
     });
 
     clearTimeout(timeout);
 
     if (res.status === 404) {
       // 404 means no segments exist for this video in the database
-      return NextResponse.json({ videoID, segments: [] });
+      return NextResponse.json(
+        { videoID, segments: [] },
+        { headers: { 'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=3600' } }
+      );
     }
 
     if (!res.ok) {
@@ -49,7 +56,10 @@ export async function GET(req: NextRequest) {
         locked: item.locked,
       }));
 
-      return NextResponse.json({ videoID, segments: formatted });
+      return NextResponse.json(
+        { videoID, segments: formatted },
+        { headers: { 'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=3600' } }
+      );
     }
 
     return NextResponse.json({ videoID, segments: [] });
