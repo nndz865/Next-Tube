@@ -45,6 +45,12 @@ import {
   parseCsvRow,
   parseExternalSubscriptions,
 } from '@/lib/subscription-import';
+import {
+  extractChannelIdentityFromUrl,
+  buildCanonicalYouTubeChannelUrl,
+  resolveAuthenticVideoOwner,
+  isPlaceholderChannelTitle,
+} from '@/lib/youtube-owner';
 import type { Video } from '@/types';
 
 function makeVideo(overrides: Partial<Video> = {}): Video {
@@ -553,4 +559,56 @@ test('External subscription importer parses YouTube Takeout CSV, NewPipe JSON, a
   assert.equal(parseExternalSubscriptions('', 'empty.csv').ok, false);
   assert.equal(parseExternalSubscriptions('{bad json', 'broken.json').ok, false);
   assert.equal(parseExternalSubscriptions('Foo,Bar\n1,2', 'wrong.csv').ok, false);
+});
+
+test('Authentic YouTube owner resolution extracts @handle, UC channel ID, canonical URL, and replaces placeholders', () => {
+  assert.equal(isPlaceholderChannelTitle('YouTube Creator'), true);
+  assert.equal(isPlaceholderChannelTitle('Trending Creator'), true);
+  assert.equal(isPlaceholderChannelTitle('Rick Astley'), false);
+
+  assert.deepEqual(extractChannelIdentityFromUrl('/@RickAstleyYT'), {
+    channelHandle: '@RickAstleyYT',
+    channelUrl: 'https://www.youtube.com/@RickAstleyYT',
+  });
+  assert.deepEqual(
+    extractChannelIdentityFromUrl('http://www.youtube.com/channel/UCuAXFkgsw1L7xaCfnd5JJOw'),
+    {
+      channelId: 'UCuAXFkgsw1L7xaCfnd5JJOw',
+      channelUrl: 'https://www.youtube.com/channel/UCuAXFkgsw1L7xaCfnd5JJOw',
+    }
+  );
+  // Reject non-YouTube URLs
+  assert.deepEqual(extractChannelIdentityFromUrl('https://evil.example.com/@fake'), {});
+
+  assert.equal(
+    buildCanonicalYouTubeChannelUrl({ channelHandle: '@Fireship' }),
+    'https://www.youtube.com/@Fireship'
+  );
+  assert.equal(
+    buildCanonicalYouTubeChannelUrl({ channelId: 'UCuAXFkgsw1L7xaCfnd5JJOw' }),
+    'https://www.youtube.com/channel/UCuAXFkgsw1L7xaCfnd5JJOw'
+  );
+  assert.equal(buildCanonicalYouTubeChannelUrl({ channelId: 'c-dQw4w9WgXcQ' }), null);
+
+  const placeholderVideo = makeVideo({
+    id: 'yt-dQw4w9WgXcQ',
+    youtubeId: 'dQw4w9WgXcQ',
+    channelTitle: 'YouTube Creator',
+    channelId: 'c-dQw4w9WgXcQ',
+    verified: false,
+  });
+
+  const resolved = resolveAuthenticVideoOwner(placeholderVideo, {
+    channelTitle: 'Rick Astley',
+    channelId: 'UCuAXFkgsw1L7xaCfnd5JJOw',
+    channelHandle: '@RickAstleyYT',
+    channelUrl: 'https://www.youtube.com/@RickAstleyYT',
+    verified: true,
+  });
+
+  assert.equal(resolved.channelTitle, 'Rick Astley');
+  assert.equal(resolved.channelId, 'UCuAXFkgsw1L7xaCfnd5JJOw');
+  assert.equal(resolved.channelHandle, '@RickAstleyYT');
+  assert.equal(resolved.channelUrl, 'https://www.youtube.com/@RickAstleyYT');
+  assert.equal(resolved.verified, true);
 });

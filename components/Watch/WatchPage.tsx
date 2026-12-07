@@ -28,6 +28,7 @@ import {
   ArrowDown,
   Trash2,
   X,
+  ExternalLink,
 } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
 import { CommentSection } from './CommentSection';
@@ -35,6 +36,12 @@ import { YouTubePlayer } from './YouTubePlayer';
 import { Video } from '@/types';
 import { useDeArrow } from '@/hooks/useDeArrow';
 import { formatCompactViews, formatExactViews } from '@/lib/youtube-views';
+import {
+  isPlaceholderChannelTitle,
+  isPlaceholderVideoTitle,
+  isRealYouTubeChannelId,
+  resolveAuthenticVideoOwner,
+} from '@/lib/youtube-owner';
 import { Surface } from '@/components/common';
 import { PLAYBACK_RATES } from '@/lib/shortcuts';
 
@@ -180,6 +187,7 @@ export const WatchPage: React.FC = () => {
     setPlaylistModalVideo,
     sponsorBlockSettings,
     openChannel,
+    updateChannelInState,
     minimizeWatchToPopUp,
     playbackPreferences,
     updatePlaybackPreferences,
@@ -204,7 +212,10 @@ export const WatchPage: React.FC = () => {
   const isTheaterMode = playbackPreferences.theaterMode;
   const [dynamicRelated, setDynamicRelated] = useState<Video[]>([]);
   const [isLoadingRelated, setIsLoadingRelated] = useState(false);
-  const [liveDetails, setLiveDetails] = useState<Partial<Video> | null>(null);
+  const [liveDetailsState, setLiveDetailsState] = useState<{
+    forVideoId: string;
+    data: Partial<Video>;
+  } | null>(null);
 
   // Swipe down gesture to pop up - exclusively attached to top drag handle
   const [touchStartY, setTouchStartY] = useState<number | null>(null);
@@ -216,14 +227,37 @@ export const WatchPage: React.FC = () => {
   const activeChannelId = activeVideo?.channelId;
   const activeChannelTitle = activeVideo?.channelTitle;
   const activeVideoTitle = activeVideo?.title;
-  const activeVideoSubs = activeVideo?.subscriberCount;
 
-  // Fetch real-time live metadata (authentic exact views, likes, subscriber count, avatar, full description) from YouTube
+  const liveDetails =
+    liveDetailsState && liveDetailsState.forVideoId === activeVideoId
+      ? liveDetailsState.data
+      : null;
+
+  const resolvedOwner = useMemo(() => {
+    if (!activeVideo) return null;
+    return resolveAuthenticVideoOwner(activeVideo, liveDetails);
+  }, [activeVideo, liveDetails]);
+
+  const channelLookupQuery = useMemo(() => {
+    if (!resolvedOwner) return '';
+    if (isRealYouTubeChannelId(resolvedOwner.channelId)) return resolvedOwner.channelId;
+    if (resolvedOwner.channelHandle) return resolvedOwner.channelHandle;
+    if (!isPlaceholderChannelTitle(resolvedOwner.channelTitle)) return resolvedOwner.channelTitle;
+    return '';
+  }, [resolvedOwner]);
+
+  // Fetch real-time live metadata (authentic channel owner, @handle, channel URL, views, likes, subscriber count, avatar, full description) from YouTube
   useEffect(() => {
     if (!activeVideoId) return;
-    let isSubscribed = true;
+    let isSubscribedEffect = true;
 
-    const rawYtId = activeYoutubeId || (activeVideoId.startsWith('yt-') ? activeVideoId.replace(/^yt-/, '') : '');
+    const rawYtId =
+      activeYoutubeId ||
+      (activeVideoId.startsWith('short-yt-')
+        ? activeVideoId.replace(/^short-yt-/, '')
+        : activeVideoId.startsWith('yt-')
+        ? activeVideoId.replace(/^yt-/, '')
+        : '');
     if (!rawYtId) return;
 
     const fetchLiveDetails = async () => {
@@ -231,8 +265,33 @@ export const WatchPage: React.FC = () => {
         const res = await fetch(`/api/youtube/details?videoId=${encodeURIComponent(rawYtId)}`);
         if (!res.ok) return;
         const data = await res.json();
-        if (isSubscribed && data?.video) {
-          setLiveDetails(data.video);
+        if (isSubscribedEffect && data?.video) {
+          const fetched: Partial<Video> = data.video;
+          setLiveDetailsState((prev) => ({
+            forVideoId: activeVideoId,
+            data:
+              prev && prev.forVideoId === activeVideoId
+                ? { ...prev.data, ...fetched }
+                : fetched,
+          }));
+
+          if (fetched.channelTitle && !isPlaceholderChannelTitle(fetched.channelTitle)) {
+            updateChannelInState({
+              id: fetched.channelId || activeChannelId || `c-${rawYtId}`,
+              title: fetched.channelTitle,
+              avatar: fetched.channelAvatar || '',
+              banner: '',
+              handle:
+                fetched.channelHandle ||
+                `@${fetched.channelTitle.replace(/\s+/g, '').toLowerCase()}`,
+              subscribers: fetched.subscriberCount || '',
+              verified: Boolean(fetched.verified),
+              videosCount: 0,
+              description: '',
+              joinedDate: 'Bergabung di YouTube',
+              viewsCount: '',
+            });
+          }
         }
       } catch (err) {
         console.warn('Failed to fetch live video details:', err);
@@ -242,38 +301,48 @@ export const WatchPage: React.FC = () => {
     fetchLiveDetails();
 
     return () => {
-      isSubscribed = false;
+      isSubscribedEffect = false;
     };
-  }, [activeVideoId, activeYoutubeId]);
+  }, [activeVideoId, activeYoutubeId, activeChannelId, updateChannelInState]);
 
-  // Always fetch real-time live channel details (authentic exact subscribers & avatar) directly from YouTube
+  // Fetch real-time live channel details (authentic avatar, @handle, exact subscribers) using the resolved real YouTube owner
   useEffect(() => {
-    if (!activeVideoId) return;
-    let isSubscribed = true;
+    if (!activeVideoId || !channelLookupQuery) return;
+    let isSubscribedEffect = true;
 
-    const rawChanId = activeChannelId || '';
-    const rawChanTitle = activeChannelTitle || '';
-    const query = rawChanTitle || rawChanId;
-
-    if (query) {
-      fetch(`/api/youtube/channel?q=${encodeURIComponent(query)}`)
-        .then((res) => res.json())
-        .then((data) => {
-          if (isSubscribed && data?.channel) {
-            setLiveDetails((prev) => ({
-              ...prev,
-              subscriberCount: data.channel.subscribers || prev?.subscriberCount,
-              channelAvatar: data.channel.avatar || prev?.channelAvatar,
-            }));
-          }
-        })
-        .catch(() => {});
-    }
+    fetch(`/api/youtube/channel?q=${encodeURIComponent(channelLookupQuery)}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (isSubscribedEffect && data?.channel) {
+          setLiveDetailsState((prev) => {
+            const base = prev && prev.forVideoId === activeVideoId ? prev.data : {};
+            return {
+              forVideoId: activeVideoId,
+              data: {
+                ...base,
+                channelTitle:
+                  base.channelTitle && !isPlaceholderChannelTitle(base.channelTitle)
+                    ? base.channelTitle
+                    : data.channel.title || base.channelTitle,
+                channelId: isRealYouTubeChannelId(base.channelId)
+                  ? base.channelId
+                  : isRealYouTubeChannelId(data.channel.id)
+                  ? data.channel.id
+                  : base.channelId,
+                channelHandle: base.channelHandle || data.channel.handle || undefined,
+                subscriberCount: data.channel.subscribers || base.subscriberCount,
+                channelAvatar: data.channel.avatar || base.channelAvatar,
+              },
+            };
+          });
+        }
+      })
+      .catch(() => {});
 
     return () => {
-      isSubscribed = false;
+      isSubscribedEffect = false;
     };
-  }, [activeVideoId, activeChannelId, activeChannelTitle]);
+  }, [activeVideoId, channelLookupQuery]);
 
   const handleTopDragStart = (e: React.TouchEvent) => {
     setTouchStartY(e.touches[0].clientY);
@@ -376,7 +445,21 @@ export const WatchPage: React.FC = () => {
 
   if (!activeVideo) return null;
 
-  const isSubscribed = subscribedChannelIds.includes(activeVideo.channelId);
+  const owner = resolvedOwner || resolveAuthenticVideoOwner(activeVideo, liveDetails);
+  const displayChannelTitle = owner.channelTitle;
+  const displayChannelId = owner.channelId;
+  const displayChannelHandle = owner.channelHandle;
+  const displayChannelUrl = owner.channelUrl;
+  const displayVerified = owner.verified;
+
+  const displayVideoTitle =
+    (watchVideoTitle && !isPlaceholderVideoTitle(watchVideoTitle) ? watchVideoTitle : null) ||
+    (!isPlaceholderVideoTitle(liveDetails?.title) ? liveDetails?.title : null) ||
+    activeVideo.title;
+
+  const isSubscribed =
+    subscribedChannelIds.includes(displayChannelId) ||
+    subscribedChannelIds.includes(activeVideo.channelId);
   const isLiked = likedVideoIds.includes(activeVideo.id);
   const isDisliked = dislikedVideoIds.includes(activeVideo.id);
   const isSaved = watchLaterIds.includes(activeVideo.id);
@@ -517,49 +600,65 @@ export const WatchPage: React.FC = () => {
           {/* Video Title */}
           <h1
             className="text-lg sm:text-xl font-bold text-gray-900 dark:text-white mt-4 leading-snug"
-            title={watchVideoTitle || activeVideo.title}
+            title={displayVideoTitle}
           >
-            {watchVideoTitle || activeVideo.title}
+            {displayVideoTitle}
           </h1>
 
           {/* Channel & Actions Bar */}
           <div className="flex flex-wrap items-center justify-between gap-4 mt-3 pb-3 border-b border-gray-200 dark:border-[#272727]">
-            {/* Channel Info & Subscribe Button */}
-            <div className="flex items-center gap-3">
+            {/* Authentic YouTube Channel Info & Subscribe Button */}
+            <div className="flex items-center gap-2.5 flex-wrap">
               <div
-                className="flex items-center gap-3 cursor-pointer group/chan"
-                onClick={() => openChannel(activeVideo.channelTitle, displayAvatar)}
-                title={`Go to ${activeVideo.channelTitle}'s channel`}
+                id="watch-channel-owner-card"
+                className="flex items-center gap-3 cursor-pointer group/chan min-w-0"
+                onClick={() =>
+                  openChannel(
+                    displayChannelTitle,
+                    displayAvatar,
+                    displayChannelId,
+                    displayChannelHandle
+                  )
+                }
+                title={`Buka channel ${displayChannelTitle}${displayChannelHandle ? ` (${displayChannelHandle})` : ''}`}
               >
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
-                  src={displayAvatar}
-                  alt={activeVideo.channelTitle}
-                  className="w-10 h-10 rounded-full object-cover border border-gray-200 dark:border-[#383838] group-hover/chan:opacity-80 transition-opacity"
+                  src={
+                    displayAvatar ||
+                    `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(displayChannelTitle || 'YT')}&backgroundColor=e11d48,2563eb,d97706`
+                  }
+                  alt={displayChannelTitle}
+                  className="w-10 h-10 rounded-full object-cover border border-gray-200 dark:border-[#383838] group-hover/chan:opacity-80 transition-opacity shrink-0"
                   referrerPolicy="no-referrer"
                   onError={(e) => {
-                    e.currentTarget.src = `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(activeVideo.channelTitle || 'YT')}&backgroundColor=e11d48,2563eb,d97706`;
+                    e.currentTarget.src = `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(displayChannelTitle || 'YT')}&backgroundColor=e11d48,2563eb,d97706`;
                   }}
                 />
-                <div>
-                  <div className="flex items-center gap-1.5">
-                    <span className="font-bold text-sm text-gray-900 dark:text-white group-hover/chan:underline">
-                      {activeVideo.channelTitle}
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="font-bold text-sm text-gray-900 dark:text-white group-hover/chan:underline truncate max-w-[200px] sm:max-w-[280px]">
+                      {displayChannelTitle}
                     </span>
-                    {activeVideo.verified && (
-                      <CheckCircle2 className="w-4 h-4 text-gray-500 fill-gray-400/20" />
+                    {displayVerified && (
+                      <CheckCircle2 className="w-4 h-4 text-gray-500 fill-gray-400/20 shrink-0" />
+                    )}
+                    {displayChannelHandle && (
+                      <span className="text-[11px] font-medium text-gray-500 dark:text-gray-400 truncate max-w-[160px]">
+                        {displayChannelHandle}
+                      </span>
                     )}
                   </div>
-                  <span className="text-xs text-gray-500 dark:text-gray-400 font-medium">
-                    {displaySubs}
+                  <span className="text-xs text-gray-500 dark:text-gray-400 font-medium block">
+                    {displaySubs || 'Akun YouTube Asli'}
                   </span>
                 </div>
               </div>
 
               <button
                 id="watch-subscribe-btn"
-                onClick={() => toggleSubscribe(activeVideo.channelId)}
-                className={`ml-2 px-4 py-2 rounded-full text-xs font-bold transition-all shadow-xs flex items-center gap-1.5 cursor-pointer active:scale-95 ${
+                onClick={() => toggleSubscribe(displayChannelId)}
+                className={`ml-1 px-4 py-2 rounded-full text-xs font-bold transition-all shadow-xs flex items-center gap-1.5 cursor-pointer active:scale-95 ${
                   isSubscribed
                     ? 'bg-gray-200 dark:bg-[#272727] text-gray-800 dark:text-gray-200 hover:bg-gray-300 dark:hover:bg-[#333]'
                     : 'bg-black text-white dark:bg-white dark:text-black hover:opacity-90'
@@ -574,6 +673,20 @@ export const WatchPage: React.FC = () => {
                   <span>Subscribe</span>
                 )}
               </button>
+
+              {displayChannelUrl && (
+                <a
+                  id="watch-open-youtube-channel-btn"
+                  href={displayChannelUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title={`Buka akun YouTube asli ${displayChannelTitle}`}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-full text-xs font-semibold bg-red-50 dark:bg-red-950/30 text-red-600 dark:text-red-400 border border-red-200 dark:border-red-900/50 hover:bg-red-100 dark:hover:bg-red-950/50 transition-colors"
+                >
+                  <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                  <span>YouTube</span>
+                </a>
+              )}
             </div>
 
             {/* Action Buttons (Like, Dislike, Share, Save) */}
@@ -880,7 +993,9 @@ export const WatchPage: React.FC = () => {
                 onPlay={handlePlayRelated}
                 onAddToQueue={addToQueue}
                 isQueued={queueVideoIds.includes(video.id)}
-                onOpenChannel={(title, avatar) => openChannel(title, avatar)}
+                onOpenChannel={(title, avatar) =>
+                  openChannel(title, avatar, video.channelId, video.channelHandle)
+                }
               />
             ))}
           </div>

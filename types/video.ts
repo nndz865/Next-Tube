@@ -5,6 +5,8 @@ export interface Video {
   description: string;
   channelTitle: string;
   channelId: string;
+  channelHandle?: string;
+  channelUrl?: string;
   channelAvatar: string;
   subscriberCount: string;
   verified?: boolean;
