@@ -19,8 +19,9 @@ import {
   Flame,
   RefreshCw,
   Heart,
+  Loader2,
+  RotateCw,
 } from 'lucide-react';
-import Image from 'next/image';
 import { ShortsCommentsModal } from './ShortsCommentsModal';
 import {
   isPlaceholderChannelTitle,
@@ -62,8 +63,47 @@ export const ShortsView: React.FC = () => {
   const [doubleTapHeart, setDoubleTapHeart] = useState<{ id: string; key: number } | null>(null);
   const [progressPercentage, setProgressPercentage] = useState<number>(0);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
+  const [reloadAttempt, setReloadAttempt] = useState<number>(0);
+  const [loadedIframeKey, setLoadedIframeKey] = useState<string>('');
   const [resolvedShortOwners, setResolvedShortOwners] = useState<Record<string, Partial<Video>>>({});
   const fetchedShortIdsRef = useRef<Set<string>>(new Set());
+  const activeIframeRef = useRef<HTMLIFrameElement | null>(null);
+  const isMutedRef = useRef<boolean>(isMuted);
+  useEffect(() => {
+    isMutedRef.current = isMuted;
+  }, [isMuted]);
+
+  const sendShortPlayerCommand = useCallback(
+    (func: 'playVideo' | 'pauseVideo' | 'mute' | 'unMute') => {
+      try {
+        activeIframeRef.current?.contentWindow?.postMessage(
+          JSON.stringify({ event: 'command', func, args: [] }),
+          '*'
+        );
+      } catch {}
+    },
+    []
+  );
+
+  // Sync mute state via postMessage WITHOUT reloading the Shorts iframe
+  const toggleMute = useCallback(() => {
+    setIsMuted((prev) => {
+      const next = !prev;
+      sendShortPlayerCommand(next ? 'mute' : 'unMute');
+      return next;
+    });
+  }, [sendShortPlayerCommand]);
+
+  // Sync play/pause via postMessage WITHOUT unmounting or restarting the Shorts iframe
+  const togglePlayPause = useCallback(() => {
+    setIsPlaying((prev) => {
+      const next = !prev;
+      sendShortPlayerCommand(next ? 'playVideo' : 'pauseVideo');
+      setShowPlayStateFeedback(true);
+      setTimeout(() => setShowPlayStateFeedback(false), 650);
+      return next;
+    });
+  }, [sendShortPlayerCommand]);
 
   const isAutoFetchingRef = useRef<boolean>(false);
   const queryRotationIndexRef = useRef<number>(0);
@@ -172,16 +212,16 @@ export const ShortsView: React.FC = () => {
         e.preventDefault();
         handlePrev();
       } else if (e.key === 'm' || e.key === 'M') {
-        setIsMuted((prev) => !prev);
+        toggleMute();
       } else if (e.key === ' ' || e.key === 'k') {
         e.preventDefault();
-        setIsPlaying((prev) => !prev);
+        togglePlayPause();
       }
     };
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [handleNext, handlePrev]);
+  }, [handleNext, handlePrev, toggleMute, togglePlayPause]);
 
   // Initial select or scroll to active video
   useEffect(() => {
@@ -259,12 +299,7 @@ export const ShortsView: React.FC = () => {
     } else {
       lastTapTimeRef.current = clickTime;
       tapTimeoutRef.current = setTimeout(() => {
-        setIsPlaying((prev) => {
-          const next = !prev;
-          setShowPlayStateFeedback(true);
-          setTimeout(() => setShowPlayStateFeedback(false), 700);
-          return next;
-        });
+        togglePlayPause();
         lastTapTimeRef.current = 0;
       }, DOUBLE_TAP_THRESHOLD);
     }
@@ -297,13 +332,27 @@ export const ShortsView: React.FC = () => {
         </button>
       </div>
 
-      {/* Top Right Sound Toggle */}
-      <div className="absolute top-3 right-3 sm:right-6 z-30 pointer-events-auto">
+      {/* Top Right Quick Reload & Sound Toggle */}
+      <div className="absolute top-3 right-3 sm:right-6 z-30 flex items-center gap-2 pointer-events-auto">
+        <button
+          id="shorts-reload-current-btn"
+          onClick={(e) => {
+            e.stopPropagation();
+            setLoadedIframeKey('');
+            setIsPlaying(true);
+            setReloadAttempt((prev) => prev + 1);
+          }}
+          aria-label="Muat ulang video Shorts"
+          title="Muat ulang video Shorts ini"
+          className="w-9 h-9 rounded-full bg-black/50 hover:bg-black/70 backdrop-blur-md text-white flex items-center justify-center transition-transform active:scale-90 border border-white/10 shadow-lg cursor-pointer"
+        >
+          <RotateCw className="w-4 h-4" />
+        </button>
         <button
           id="shorts-global-mute-btn"
           onClick={(e) => {
             e.stopPropagation();
-            setIsMuted((prev) => !prev);
+            toggleMute();
           }}
           aria-label={isMuted ? 'Unmute' : 'Mute'}
           className="w-9 h-9 rounded-full bg-black/50 hover:bg-black/70 backdrop-blur-md text-white flex items-center justify-center transition-transform active:scale-90 border border-white/10 shadow-lg cursor-pointer"
@@ -318,14 +367,23 @@ export const ShortsView: React.FC = () => {
 
       {/* Loading Skeleton */}
       {shorts.length === 0 ? (
-        <div className="w-full max-w-[420px] h-full sm:h-[88vh] sm:rounded-[var(--radius-card)] bg-neutral-900 flex flex-col items-center justify-center p-6 text-center animate-pulse shadow-2xl border border-[var(--border-default)]">
+        <div className="w-full max-w-[420px] h-full sm:h-[88vh] sm:rounded-[var(--radius-card)] bg-neutral-900 flex flex-col items-center justify-center p-6 text-center shadow-2xl border border-[var(--border-default)]">
           <div className="w-16 h-16 rounded-full bg-red-600/20 border border-red-500/30 flex items-center justify-center mb-4">
             <Flame className="w-8 h-8 text-red-500 animate-bounce" />
           </div>
           <h3 className="text-white font-bold text-base mb-1">Memuat YouTube Shorts...</h3>
-          <p className="text-neutral-400 text-xs max-w-xs">
+          <p className="text-neutral-400 text-xs max-w-xs mb-4">
             Mengambil video Shorts terbaru yang viral untuk Anda.
           </p>
+          <button
+            type="button"
+            onClick={handleRefreshShorts}
+            disabled={isRefreshing}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-red-600 hover:bg-red-700 text-white text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
+            <span>{isRefreshing ? 'Memuat...' : 'Coba Muat Ulang'}</span>
+          </button>
         </div>
       ) : (
         /* Vertical Snap Feed Container */
@@ -378,31 +436,63 @@ export const ShortsView: React.FC = () => {
                   >
                     {isActive ? (
                       <div className="relative w-full h-full flex items-center justify-center overflow-hidden">
-                        {isPlaying ? (
-                          <div className="relative w-full h-full flex items-center justify-center overflow-hidden">
-                            <iframe
-                              src={`https://www.youtube.com/embed/${short.youtubeId}?autoplay=1&mute=${
-                                isMuted ? 1 : 0
-                              }&loop=1&playlist=${short.youtubeId}&controls=0&modestbranding=1&rel=0&playsinline=1&enablejsapi=1&iv_load_policy=3&disablekb=1`}
-                              title={short.title}
-                              className="w-full h-full scale-[1.38] md:scale-[1.34] object-cover pointer-events-none origin-center"
-                              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                            />
+                        {/* Instant Poster Backdrop (eliminates black screen while YouTube iframe initializes) */}
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={short.thumbnailUrl}
+                          alt={short.title}
+                          loading="eager"
+                          referrerPolicy="no-referrer"
+                          className="absolute inset-0 w-full h-full object-cover z-0"
+                          onError={(e) => {
+                            const target = e.currentTarget;
+                            if (short.youtubeId && !target.src.includes('hqdefault')) {
+                              target.src = `https://i.ytimg.com/vi/${short.youtubeId}/hqdefault.jpg`;
+                            }
+                          }}
+                        />
+
+                        {/* Persistent Zero-Reload IFrame controlled via postMessage */}
+                        <iframe
+                          key={`short-frame-${short.youtubeId}-${reloadAttempt}`}
+                          ref={activeIframeRef}
+                          src={`https://www.youtube.com/embed/${short.youtubeId}?autoplay=1&loop=1&playlist=${short.youtubeId}&controls=0&modestbranding=1&rel=0&playsinline=1&enablejsapi=1&iv_load_policy=3&disablekb=1${
+                            typeof window !== 'undefined'
+                              ? `&origin=${encodeURIComponent(window.location.origin)}`
+                              : ''
+                          }`}
+                          title={short.title}
+                          referrerPolicy="strict-origin-when-cross-origin"
+                          onLoad={() => {
+                            const frameKey = `${short.youtubeId}-${reloadAttempt}`;
+                            setLoadedIframeKey(frameKey);
+                            // Sync current mute & playback preferences without reloading iframe
+                            sendShortPlayerCommand(isMutedRef.current ? 'mute' : 'unMute');
+                            sendShortPlayerCommand('playVideo');
+                          }}
+                          className={`relative z-10 w-full h-full scale-[1.38] md:scale-[1.34] object-cover pointer-events-none origin-center transition-opacity duration-300 ${
+                            loadedIframeKey === `${short.youtubeId}-${reloadAttempt}`
+                              ? 'opacity-100'
+                              : 'opacity-0'
+                          }`}
+                          allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                        />
+
+                        {/* Subtle buffering badge only while iframe is initializing */}
+                        {loadedIframeKey !== `${short.youtubeId}-${reloadAttempt}` && isPlaying && (
+                          <div className="absolute inset-0 z-20 flex items-center justify-center pointer-events-none">
+                            <div className="px-3 py-2 rounded-full bg-black/65 backdrop-blur-md border border-white/15 text-white text-xs font-medium flex items-center gap-2 shadow-lg">
+                              <Loader2 className="w-4 h-4 animate-spin text-red-500" />
+                              <span>Memuat Shorts...</span>
+                            </div>
                           </div>
-                        ) : (
-                          <div className="relative w-full h-full">
-                            <Image
-                              src={short.thumbnailUrl}
-                              alt={short.title}
-                              fill
-                              className="object-cover"
-                              sizes="(max-width: 768px) 100vw, 440px"
-                              referrerPolicy="no-referrer"
-                            />
-                            <div className="absolute inset-0 bg-black/30 backdrop-blur-xs flex items-center justify-center">
-                              <div className="w-16 h-16 rounded-full bg-black/60 backdrop-blur-md flex items-center justify-center text-white border border-white/20 shadow-xl">
-                                <Play className="w-8 h-8 fill-white translate-x-0.5" />
-                              </div>
+                        )}
+
+                        {/* Clean Pause Overlay (keeps iframe mounted so resuming continues at exact timestamp) */}
+                        {!isPlaying && (
+                          <div className="absolute inset-0 z-20 bg-black/30 backdrop-blur-[1px] flex items-center justify-center pointer-events-none">
+                            <div className="w-16 h-16 rounded-full bg-black/65 backdrop-blur-md flex items-center justify-center text-white border border-white/20 shadow-xl">
+                              <Play className="w-8 h-8 fill-white translate-x-0.5" />
                             </div>
                           </div>
                         )}
@@ -436,7 +526,8 @@ export const ShortsView: React.FC = () => {
                           src={short.thumbnailUrl}
                           alt={short.title}
                           className="w-full h-full object-cover brightness-90"
-                          loading="lazy"
+                          loading={index <= activeIndex + 2 ? 'eager' : 'lazy'}
+                          referrerPolicy="no-referrer"
                           onError={(e) => {
                             const target = e.currentTarget;
                             if (short.youtubeId && !target.src.includes('hqdefault')) {

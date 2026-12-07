@@ -1021,7 +1021,12 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
   // Fetch real trending YouTube shorts
   const fetchShorts = useCallback(async (query?: string, isAppend: boolean = false) => {
     try {
-      const url = query && query.trim() ? `/api/youtube/shorts?q=${encodeURIComponent(query)}` : '/api/youtube/shorts';
+      const url =
+        query && query.trim()
+          ? `/api/youtube/shorts?q=${encodeURIComponent(query)}`
+          : !isAppend
+          ? '/api/youtube/shorts?fresh=1'
+          : '/api/youtube/shorts';
       const res = await fetch(url);
       if (!res.ok) return;
       const data = await res.json();

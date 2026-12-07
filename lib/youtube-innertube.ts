@@ -573,7 +573,7 @@ export async function searchShortsViaInnerTube(query: string, limit = 20): Promi
           },
           query: q,
         }),
-        signal: AbortSignal.timeout(4500),
+        signal: AbortSignal.timeout(3200),
       });
 
       if (!res.ok) continue;
@@ -589,7 +589,9 @@ export async function searchShortsViaInnerTube(query: string, limit = 20): Promi
         if (node.shortsLockupViewModel?.entityId) {
           const s = node.shortsLockupViewModel;
           const rawId = s.entityId.replace('shorts-shelf-item-', '').trim();
-          const videoId = rawId.length === 11 ? rawId : (rawId.match(/[a-zA-Z0-9_-]{11}/)?.[0] || '');
+          const videoId =
+            s.onTap?.innertubeCommand?.reelWatchEndpoint?.videoId ||
+            (rawId.length === 11 ? rawId : rawId.match(/[a-zA-Z0-9_-]{11}/)?.[0] || '');
 
           if (videoId && !seenIds.has(videoId)) {
             seenIds.add(videoId);
@@ -597,6 +599,15 @@ export async function searchShortsViaInnerTube(query: string, limit = 20): Promi
             const parts = accessibilityText.split(',');
             const title = parts[0]?.trim() || s.overlayMetadata?.primaryText?.content || 'Trending Short';
             const numericViews = parseYouTubeViews(parts[1] || s.overlayMetadata?.secondaryText?.content || accessibilityText, null, 680000);
+            const thumbSources =
+              s.thumbnailViewModel?.image?.sources ||
+              s.thumbnail?.sources ||
+              s.onTap?.innertubeCommand?.reelWatchEndpoint?.thumbnail?.thumbnails ||
+              [];
+            const verticalThumb =
+              Array.isArray(thumbSources) && thumbSources.length > 0
+                ? thumbSources[thumbSources.length - 1]?.url
+                : `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
 
             results.push({
               id: `short-yt-${videoId}`,
@@ -608,7 +619,7 @@ export async function searchShortsViaInnerTube(query: string, limit = 20): Promi
               channelAvatar: `https://picsum.photos/seed/${videoId}/100/100`,
               subscriberCount: '500K+',
               verified: true,
-              thumbnailUrl: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+              thumbnailUrl: verticalThumb,
               views: numericViews,
               likes: Math.floor(numericViews * 0.08) || 45000,
               dislikes: 15,
