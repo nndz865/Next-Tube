@@ -1167,7 +1167,9 @@ export async function fetchChannelVideosViaInnerTube(options: {
       if (content?.shortsLockupViewModel?.entityId) {
         const s = content.shortsLockupViewModel;
         const rawId = String(s.entityId).replace('shorts-shelf-item-', '').trim();
-        const ytId = rawId.length === 11 ? rawId : rawId.match(/[a-zA-Z0-9_-]{11}/)?.[0] || '';
+        const ytId =
+          s.onTap?.innertubeCommand?.reelWatchEndpoint?.videoId ||
+          (rawId.length === 11 ? rawId : rawId.match(/[a-zA-Z0-9_-]{11}/)?.[0] || '');
         if (!ytId) return;
         const title =
           s.overlayMetadata?.primaryText?.content ||
@@ -1178,9 +1180,13 @@ export async function fetchChannelVideosViaInnerTube(options: {
           null,
           0
         );
-        const thumbSources = s.thumbnail?.sources || [];
+        const thumbSources =
+          s.thumbnailViewModel?.image?.sources ||
+          s.thumbnail?.sources ||
+          s.onTap?.innertubeCommand?.reelWatchEndpoint?.thumbnail?.thumbnails ||
+          [];
         const thumbUrl =
-          thumbSources.length > 0
+          Array.isArray(thumbSources) && thumbSources.length > 0
             ? thumbSources[thumbSources.length - 1]?.url
             : `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`;
 

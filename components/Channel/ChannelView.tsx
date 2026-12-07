@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   CheckCircle2,
   Bell,
@@ -104,14 +104,30 @@ export const ChannelView: React.FC = () => {
 
   const isSubscribed = subscribedChannelIds.includes(channel.id);
 
-  // Fetch real YouTube channel metadata (subscribers, total videos VT, total views, avatar, banner, description)
+  // Stable primitive identity key so metadata updates don't cause infinite re-fetch loops
+  const baseChannelId = baseChannel.id;
+  const baseChannelHandle = baseChannel.handle;
+  const baseChannelTitle = baseChannel.title;
+  const channelFetchKey = `${baseChannelId}|${baseChannelHandle}|${baseChannelTitle}`;
+  const fetchedMetaKeyRef = useRef<string | null>(null);
+  const videosRef = useRef(videos);
+  const shortsRef = useRef(shorts);
   useEffect(() => {
+    videosRef.current = videos;
+    shortsRef.current = shorts;
+  }, [videos, shorts]);
+
+  // Fetch real YouTube channel metadata ONCE per channel (breaks infinite updateChannelInState loop)
+  useEffect(() => {
+    if (fetchedMetaKeyRef.current === channelFetchKey) return;
+    const query = baseChannelHandle || baseChannelTitle || baseChannelId;
+    if (!query || query === 'Channel' || query === 'c-default') return;
+    fetchedMetaKeyRef.current = channelFetchKey;
+
     let isCancelled = false;
 
     const fetchLiveChannelInfo = async () => {
       try {
-        const query = baseChannel.handle || baseChannel.title || baseChannel.id;
-        if (!query) return;
         const res = await fetch(`/api/youtube/channel?q=${encodeURIComponent(query)}`);
         if (res.ok) {
           const data = await res.json();
@@ -127,12 +143,10 @@ export const ChannelView: React.FC = () => {
               handle: data.channel.handle,
             });
 
-            // Persist the real channel metadata globally into AppContext so that
-            // subsequent visits and SubscriptionsView show real data instantly!
             updateChannelInState({
               ...baseChannel,
               ...data.channel,
-              isSubscribed,
+              isSubscribed: subscribedChannelIds.includes(data.channel.id || baseChannelId),
             });
           }
         }
@@ -146,7 +160,9 @@ export const ChannelView: React.FC = () => {
     return () => {
       isCancelled = true;
     };
-  }, [baseChannel, isSubscribed, updateChannelInState]);
+    // Intentionally keyed only on stable channel identity to prevent re-fetch loops when updateChannelInState runs
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [channelFetchKey]);
 
   // Fetch authentic videos directly from this YouTube channel's /videos tab (with continuation pagination)
   useEffect(() => {
@@ -158,17 +174,17 @@ export const ChannelView: React.FC = () => {
 
       try {
         const params = new URLSearchParams({ tab: 'videos' });
-        if (channel.id && channel.id.startsWith('UC') && channel.id.length === 24) {
-          params.set('channelId', channel.id);
+        if (baseChannelId && baseChannelId.startsWith('UC') && baseChannelId.length === 24) {
+          params.set('channelId', baseChannelId);
         }
-        if (channel.handle) {
-          params.set('handle', channel.handle);
+        if (baseChannelHandle) {
+          params.set('handle', baseChannelHandle);
         }
-        if (channel.title) {
-          params.set('title', channel.title);
+        if (baseChannelTitle) {
+          params.set('title', baseChannelTitle);
         }
-        if (channel.avatar) {
-          params.set('avatar', channel.avatar);
+        if (baseChannel.avatar) {
+          params.set('avatar', baseChannel.avatar);
         }
 
         const res = await fetch(`/api/youtube/channel/videos?${params.toString()}`);
@@ -190,10 +206,10 @@ export const ChannelView: React.FC = () => {
 
       // Graceful local fallback only if remote YouTube browse is unreachable
       if (!isCancelled) {
-        const localMatches = videos.filter(
+        const localMatches = videosRef.current.filter(
           (v) =>
-            (v.channelTitle && v.channelTitle.toLowerCase() === channel.title.toLowerCase()) ||
-            (v.channelId && v.channelId === channel.id)
+            (v.channelTitle && v.channelTitle.toLowerCase() === baseChannelTitle.toLowerCase()) ||
+            (v.channelId && v.channelId === baseChannelId)
         );
         setChannelVideos(localMatches);
       }
@@ -204,7 +220,8 @@ export const ChannelView: React.FC = () => {
     return () => {
       isCancelled = true;
     };
-  }, [channel.title, channel.id, channel.handle, channel.avatar, videos]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [channelFetchKey]);
 
   const handleLoadMoreChannelVideos = async () => {
     if (!channelVideosContinuation || isLoadingMoreVideos) return;
@@ -246,58 +263,63 @@ export const ChannelView: React.FC = () => {
     }
   };
 
-  // Dedicated Channel Shorts state and live fetch
-  const [channelSpecificShorts, setChannelSpecificShorts] = useState<Video[]>([]);
-  const [isLoadingShorts, setIsLoadingShorts] = useState<boolean>(false);
+  // Dedicated Channel Shorts state (keyed by channelFetchKey so it never gets stuck in loading state)
+  const [shortsState, setShortsState] = useState<{
+    key: string;
+    videos: Video[];
+    continuation: string | null;
+    loadingMore: boolean;
+  }>({
+    key: '',
+    videos: [],
+    continuation: null,
+    loadingMore: false,
+  });
 
   useEffect(() => {
     let isCancelled = false;
 
     const loadChannelShorts = async () => {
-      // 1. Filter local existing shorts matching this channel
-      const localMatchedShorts = shorts.filter(
+      const localMatchedShorts = shortsRef.current.filter(
         (s) =>
-          (s.channelTitle && s.channelTitle.toLowerCase() === channel.title.toLowerCase()) ||
-          (s.channelId && s.channelId === channel.id) ||
-          s.title.toLowerCase().includes(channel.title.toLowerCase())
+          (s.channelTitle && s.channelTitle.toLowerCase() === baseChannelTitle.toLowerCase()) ||
+          (s.channelId && s.channelId === baseChannelId)
       );
 
-      if (localMatchedShorts.length >= 4) {
-        if (!isCancelled) {
-          setChannelSpecificShorts(localMatchedShorts);
-        }
-        return;
-      }
-
-      // Query authentic YouTube channel Shorts tab directly
-      setIsLoadingShorts(true);
       try {
         const params = new URLSearchParams({ tab: 'shorts' });
-        if (channel.id && channel.id.startsWith('UC') && channel.id.length === 24) {
-          params.set('channelId', channel.id);
+        if (baseChannelId && baseChannelId.startsWith('UC') && baseChannelId.length === 24) {
+          params.set('channelId', baseChannelId);
         }
-        if (channel.handle) params.set('handle', channel.handle);
-        if (channel.title) params.set('title', channel.title);
-        if (channel.avatar) params.set('avatar', channel.avatar);
+        if (baseChannelHandle) params.set('handle', baseChannelHandle);
+        if (baseChannelTitle) params.set('title', baseChannelTitle);
+        if (baseChannel.avatar) params.set('avatar', baseChannel.avatar);
 
         const res = await fetch(`/api/youtube/channel/videos?${params.toString()}`);
         if (res.ok) {
           const data = await res.json();
-          if (Array.isArray(data.videos) && data.videos.length > 0 && !isCancelled) {
-            setChannelSpecificShorts(data.videos);
+          if (!isCancelled) {
+            const remoteShorts = Array.isArray(data.videos) ? (data.videos as Video[]) : [];
+            setShortsState({
+              key: channelFetchKey,
+              videos: remoteShorts.length > 0 ? remoteShorts : localMatchedShorts,
+              continuation: data.continuation || null,
+              loadingMore: false,
+            });
             return;
           }
         }
       } catch (err) {
         console.warn('Channel shorts fetch error:', err);
-      } finally {
-        if (!isCancelled) {
-          setIsLoadingShorts(false);
-        }
       }
 
       if (!isCancelled) {
-        setChannelSpecificShorts(localMatchedShorts);
+        setShortsState({
+          key: channelFetchKey,
+          videos: localMatchedShorts,
+          continuation: null,
+          loadingMore: false,
+        });
       }
     };
 
@@ -306,18 +328,68 @@ export const ChannelView: React.FC = () => {
     return () => {
       isCancelled = true;
     };
-  }, [channel, shorts]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [channelFetchKey]);
 
-  // Final Channel Shorts list
-  const channelShorts = useMemo(() => {
-    if (channelSpecificShorts.length > 0) return channelSpecificShorts;
-    const matched = shorts.filter(
-      (s) =>
-        (s.channelTitle && s.channelTitle.toLowerCase() === channel.title.toLowerCase()) ||
-        s.title.toLowerCase().includes(channel.title.toLowerCase())
-    );
-    return matched;
-  }, [channel, shorts, channelSpecificShorts]);
+  const handleLoadMoreChannelShorts = async () => {
+    if (
+      shortsState.key !== channelFetchKey ||
+      !shortsState.continuation ||
+      shortsState.loadingMore
+    ) {
+      return;
+    }
+
+    setShortsState((prev) => ({ ...prev, loadingMore: true }));
+    try {
+      const params = new URLSearchParams({
+        tab: 'shorts',
+        continuation: shortsState.continuation,
+      });
+      if (channel.id && channel.id.startsWith('UC') && channel.id.length === 24) {
+        params.set('channelId', channel.id);
+      }
+      if (channel.handle) params.set('handle', channel.handle);
+      if (channel.title) params.set('title', channel.title);
+      if (channel.avatar) params.set('avatar', channel.avatar);
+
+      const res = await fetch(`/api/youtube/channel/videos?${params.toString()}`);
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data.videos)) {
+          setShortsState((prev) => {
+            if (prev.key !== channelFetchKey) return prev;
+            const seen = new Set(prev.videos.map((v) => v.youtubeId));
+            const merged = [...prev.videos];
+            for (const v of data.videos as Video[]) {
+              if (!seen.has(v.youtubeId)) {
+                seen.add(v.youtubeId);
+                merged.push(v);
+              }
+            }
+            return {
+              ...prev,
+              videos: merged,
+              continuation: data.continuation || null,
+              loadingMore: false,
+            };
+          });
+          return;
+        }
+      }
+    } catch {
+      // ignore transient network error
+    }
+    setShortsState((prev) => ({ ...prev, loadingMore: false }));
+  };
+
+  const isLoadingShorts = shortsState.key !== channelFetchKey;
+  const channelShorts = useMemo(
+    () => (shortsState.key === channelFetchKey ? shortsState.videos : []),
+    [shortsState, channelFetchKey]
+  );
+  const channelShortsContinuation =
+    shortsState.key === channelFetchKey ? shortsState.continuation : null;
 
   // Fetch Live Streams and Live Replays for this specific channel
   useEffect(() => {
@@ -932,35 +1004,57 @@ export const ChannelView: React.FC = () => {
                   <p className="text-xs mt-1 text-gray-500 dark:text-gray-400">Kreator ini belum membagikan video berformat Shorts.</p>
                 </div>
               ) : (
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3 sm:gap-4">
-                  {channelShorts.map((short) => (
-                    <div
-                      key={short.id}
-                      onClick={() => playVideoById(short.id, short)}
-                      className="group cursor-pointer flex flex-col"
-                    >
-                      <div className="relative aspect-[9/16] rounded-xl overflow-hidden bg-black shadow-xs group-hover:scale-102 transition-transform">
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img
-                          src={short.thumbnailUrl}
-                          alt={short.title}
-                          className="w-full h-full object-cover"
-                          referrerPolicy="no-referrer"
-                        />
-                        <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent flex flex-col justify-end p-2.5">
-                          <p className="text-white text-xs font-bold line-clamp-2 leading-tight drop-shadow-sm">
-                            {short.title}
-                          </p>
-                          <span className="text-gray-300 text-[10px] mt-1 font-medium">
-                            {short.views
-                              ? `${new Intl.NumberFormat('en', { notation: 'compact' }).format(short.views)} views`
-                              : 'Shorts'}
-                          </span>
+                <>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3 sm:gap-4">
+                    {channelShorts.map((short) => (
+                      <div
+                        key={short.id}
+                        onClick={() => playVideoById(short.id, short)}
+                        className="group cursor-pointer flex flex-col"
+                      >
+                        <div className="relative aspect-[9/16] rounded-xl overflow-hidden bg-black shadow-xs group-hover:scale-102 transition-transform">
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={short.thumbnailUrl}
+                            alt={short.title}
+                            loading="lazy"
+                            className="w-full h-full object-cover"
+                            referrerPolicy="no-referrer"
+                            onError={(e) => {
+                              e.currentTarget.src = `https://i.ytimg.com/vi/${short.youtubeId}/hqdefault.jpg`;
+                            }}
+                          />
+                          <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent flex flex-col justify-end p-2.5">
+                            <p className="text-white text-xs font-bold line-clamp-2 leading-tight drop-shadow-sm">
+                              {short.title}
+                            </p>
+                            <span className="text-gray-300 text-[10px] mt-1 font-medium">
+                              {short.views
+                                ? `${new Intl.NumberFormat('en', { notation: 'compact' }).format(short.views)} views`
+                                : 'Shorts'}
+                            </span>
+                          </div>
                         </div>
                       </div>
+                    ))}
+                  </div>
+
+                  {channelShortsContinuation && (
+                    <div className="flex justify-center mt-8">
+                      <button
+                        id="channel-load-more-shorts-btn"
+                        type="button"
+                        disabled={shortsState.loadingMore}
+                        onClick={handleLoadMoreChannelShorts}
+                        className="px-6 py-2.5 rounded-full text-xs sm:text-sm font-semibold bg-gray-100 hover:bg-gray-200 dark:bg-[#272727] dark:hover:bg-[#333] text-gray-900 dark:text-white border border-gray-200 dark:border-[#383838] transition-colors disabled:opacity-50 cursor-pointer"
+                      >
+                        {shortsState.loadingMore
+                          ? 'Memuat lebih banyak Shorts...'
+                          : `Muat Lebih Banyak Shorts (${channelShorts.length} dimuat)`}
+                      </button>
                     </div>
-                  ))}
-                </div>
+                  )}
+                </>
               )}
             </div>
           )}
