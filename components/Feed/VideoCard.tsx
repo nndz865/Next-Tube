@@ -106,9 +106,10 @@ function formatLiveElapsedTime(elapsedSeconds: number): string {
 
 interface VideoCardProps {
   video: Video;
+  priority?: boolean;
 }
 
-export const VideoCard: React.FC<VideoCardProps> = ({ video }) => {
+const VideoCardComponent: React.FC<VideoCardProps> = ({ video, priority = false }) => {
   const {
     playVideoById,
     watchLaterIds,
@@ -192,6 +193,7 @@ export const VideoCard: React.FC<VideoCardProps> = ({ video }) => {
           fallbackSrc={video.thumbnailUrl}
           alt={displayTitle || video.title}
           youtubeId={video.youtubeId}
+          priority={priority}
           className="group-hover:scale-105 transition-transform duration-300"
         />
 
@@ -412,3 +414,5 @@ export const VideoCard: React.FC<VideoCardProps> = ({ video }) => {
     </div>
   );
 };
+
+export const VideoCard = React.memo(VideoCardComponent);

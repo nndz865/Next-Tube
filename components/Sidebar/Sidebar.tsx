@@ -1,6 +1,7 @@
 'use client';
 
 import React from 'react';
+import Link from 'next/link';
 import {
   Home,
   Flame,
@@ -346,9 +347,24 @@ export const Sidebar: React.FC = () => {
 
       {/* FOOTER */}
       <div className="pt-4 px-3 text-[11px] text-gray-400 dark:text-gray-500 space-y-2 pb-16 md:pb-6">
-        <p className="leading-relaxed">
-          Terms &bull; Privacy &bull; Safety &bull; NextTube
-        </p>
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 leading-relaxed">
+          <Link href="/terms" className="hover:text-[var(--text-primary)] hover:underline">
+            Terms
+          </Link>
+          <span>&bull;</span>
+          <Link href="/privacy" className="hover:text-[var(--text-primary)] hover:underline">
+            Privacy
+          </Link>
+          <span>&bull;</span>
+          <a
+            href="https://github.com/sannnproject/Next-Tube/issues/new"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="hover:text-[var(--text-primary)] hover:underline"
+          >
+            Feedback
+          </a>
+        </div>
         <p className="pt-1 text-gray-500 dark:text-gray-600 font-mono text-[10px]">
           &copy; 2026 SANN404 FORUM GROUP
         </p>

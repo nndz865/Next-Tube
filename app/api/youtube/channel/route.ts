@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { INITIAL_CHANNELS } from '@/data/channels';
 import { parseYouTubeViews } from '@/lib/youtube-views';
 import { safeFetchYouTube } from '@/lib/youtube-fetch';
+import { buildSafeYouTubeChannelUrl, sanitizeSearchQuery } from '@/lib/api-security';
 
 export const dynamic = 'force-dynamic';
 
@@ -21,14 +22,15 @@ interface ChannelInfoResponse {
 
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
-  const query = (
+  const query = sanitizeSearchQuery(
     searchParams.get('q') ||
-    searchParams.get('name') ||
-    searchParams.get('handle') ||
-    searchParams.get('id') ||
-    searchParams.get('title') ||
-    ''
-  ).trim();
+      searchParams.get('name') ||
+      searchParams.get('handle') ||
+      searchParams.get('id') ||
+      searchParams.get('title') ||
+      '',
+    100
+  );
 
   if (!query) {
     return NextResponse.json({ error: 'Query parameter required' }, { status: 400 });
@@ -45,18 +47,10 @@ export async function GET(request: NextRequest) {
   );
 
   try {
-    // Determine the URL to fetch
-    let targetUrl = '';
+    // Build validated YouTube channel URL safely (prevents path injection)
+    const targetUrl = buildSafeYouTubeChannelUrl(query);
 
-    if (query.startsWith('UC') && query.length === 24) {
-      targetUrl = `https://www.youtube.com/channel/${query}`;
-    } else if (query.startsWith('@')) {
-      targetUrl = `https://www.youtube.com/@${cleanQuery}`;
-    } else {
-      targetUrl = `https://www.youtube.com/@${cleanQuery.replace(/\s+/g, '')}`;
-    }
-
-    let html = (await safeFetchYouTube(targetUrl, 2, 5000)) || '';
+    let html = targetUrl ? (await safeFetchYouTube(targetUrl, 2, 5000)) || '' : '';
 
     if (!html || !html.includes('ytInitialData')) {
       // Fallback 1: search YouTube for channel

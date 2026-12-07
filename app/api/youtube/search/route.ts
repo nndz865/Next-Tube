@@ -5,6 +5,8 @@ import { safeFetchYouTube } from '@/lib/youtube-fetch';
 import { searchViaInnerTube, searchViaInvidious } from '@/lib/youtube-innertube';
 import { INITIAL_VIDEOS } from '@/data/videos';
 import { Video } from '@/types';
+import { BoundedTTLCache } from '@/lib/lru-cache';
+import { parseBoundedInt, sanitizeSearchQuery } from '@/lib/api-security';
 
 // Helper to extract YouTube video ID if user searched a URL directly
 function extractYouTubeVideoId(input: string): string | null {
@@ -31,8 +33,8 @@ function extractYouTubeVideoId(input: string): string | null {
   return null;
 }
 
-// Memory cache for recent searches (TTL 5 minutes for extreme high performance)
-const searchCache = new Map<string, { timestamp: number; results: any[] }>();
+// Bounded LRU memory cache for recent searches (max 200 queries, TTL 5 minutes)
+const searchCache = new BoundedTTLCache<any[]>(200, 5 * 60 * 1000);
 
 // HTML scraper parser to extract full ytInitialData search results
 async function searchViaYouTubeHTML(query: string, limit = 40) {
@@ -189,14 +191,12 @@ function searchCuratedVideos(query: string): Video[] {
 
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
-  const query = searchParams.get('q') || '';
-  const limit = parseInt(searchParams.get('limit') || '50', 10);
+  const cleanQuery = sanitizeSearchQuery(searchParams.get('q'), 200);
+  const limit = parseBoundedInt(searchParams.get('limit'), 30, 1, 50);
 
-  if (!query.trim()) {
+  if (!cleanQuery) {
     return NextResponse.json({ results: [] });
   }
-
-  const cleanQuery = query.trim();
 
   // 1. Direct YouTube link or video ID detection
   const directVideoId = extractYouTubeVideoId(cleanQuery);
@@ -243,12 +243,12 @@ export async function GET(req: NextRequest) {
     );
   }
 
-  // Check L1 In-Memory Cache (TTL: 5 minutes)
-  const cacheKey = cleanQuery.toLowerCase();
+  // Check L1 Bounded LRU Cache (TTL: 5 minutes)
+  const cacheKey = `${cleanQuery.toLowerCase()}::${limit}`;
   const cached = searchCache.get(cacheKey);
-  if (cached && Date.now() - cached.timestamp < 5 * 60 * 1000 && cached.results.length >= 6) {
+  if (cached && cached.length >= 6) {
     return NextResponse.json(
-      { results: cached.results, count: cached.results.length, cached: true },
+      { results: cached, count: cached.length, cached: true },
       {
         headers: {
           'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=86400',
@@ -354,12 +354,9 @@ export async function GET(req: NextRequest) {
     }
   }
 
-  // Save to memory cache
+  // Save to bounded LRU memory cache
   if (combinedResults.length > 0) {
-    searchCache.set(cacheKey, {
-      timestamp: Date.now(),
-      results: combinedResults,
-    });
+    searchCache.set(cacheKey, combinedResults);
   }
 
   return NextResponse.json(

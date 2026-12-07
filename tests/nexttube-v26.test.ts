@@ -24,6 +24,14 @@ import {
 import { SponsorBlockService, DEFAULT_SPONSORBLOCK_SETTINGS } from '@/lib/sponsorblock';
 import { DeArrowService, extractCleanYouTubeId } from '@/lib/dearrow';
 import { formatCompactViews } from '@/lib/youtube-views';
+import { BoundedTTLCache } from '@/lib/lru-cache';
+import {
+  parseValidYouTubeVideoId,
+  sanitizeSearchQuery,
+  parseBoundedInt,
+  buildSafeYouTubeChannelUrl,
+  isSafeHttpUrl,
+} from '@/lib/api-security';
 import type { Video } from '@/types';
 
 function makeVideo(overrides: Partial<Video> = {}): Video {
@@ -343,4 +351,53 @@ test('Existing core SponsorBlock, DeArrow, and view formatter regression checks'
   );
   assert.equal(bestTitle, 'Locked Title');
   assert.ok(formatCompactViews(1500000).includes('1.5') || formatCompactViews(1500000).includes('1,5'));
+});
+
+test('BoundedTTLCache enforces maxEntries LRU eviction and TTL expiration', () => {
+  const cache = new BoundedTTLCache<string>(2, 5000);
+  cache.set('a', 'first');
+  cache.set('b', 'second');
+  // Access 'a' so 'b' becomes least recently used
+  assert.equal(cache.get('a'), 'first');
+  cache.set('c', 'third');
+
+  assert.equal(cache.size, 2);
+  assert.equal(cache.get('b'), null); // evicted
+  assert.equal(cache.get('a'), 'first');
+  assert.equal(cache.get('c'), 'third');
+
+  // Expired TTL returns null
+  cache.set('short', 'val', -10);
+  assert.equal(cache.get('short'), null);
+});
+
+test('API security validators reject malformed IDs, path traversal, and unsafe URLs', () => {
+  assert.equal(parseValidYouTubeVideoId('dQw4w9WgXcQ'), 'dQw4w9WgXcQ');
+  assert.equal(parseValidYouTubeVideoId('yt-dQw4w9WgXcQ'), 'dQw4w9WgXcQ');
+  assert.equal(parseValidYouTubeVideoId('short-yt-dQw4w9WgXcQ'), 'dQw4w9WgXcQ');
+  assert.equal(parseValidYouTubeVideoId('../etc/passwd'), null);
+  assert.equal(parseValidYouTubeVideoId('too-short'), null);
+  assert.equal(parseValidYouTubeVideoId(''), null);
+
+  assert.equal(sanitizeSearchQuery('  hello\u0000\nworld  ', 20), 'hello world');
+  assert.equal(sanitizeSearchQuery('a'.repeat(500), 100).length, 100);
+
+  assert.equal(parseBoundedInt('999999', 30, 1, 50), 50);
+  assert.equal(parseBoundedInt('-5', 30, 1, 50), 1);
+  assert.equal(parseBoundedInt('not-a-num', 30, 1, 50), 30);
+
+  assert.equal(
+    buildSafeYouTubeChannelUrl('UC_x5XG1OV2P6uZZ5FSM9Ttw'),
+    'https://www.youtube.com/channel/UC_x5XG1OV2P6uZZ5FSM9Ttw'
+  );
+  assert.equal(
+    buildSafeYouTubeChannelUrl('@NextTubeOfficial'),
+    'https://www.youtube.com/@NextTubeOfficial'
+  );
+  // Path injection / traversal must return null
+  assert.equal(buildSafeYouTubeChannelUrl('@foo/../../watch?v=1'), null);
+
+  assert.equal(isSafeHttpUrl('https://youtube.com/watch?v=dQw4w9WgXcQ'), true);
+  assert.equal(isSafeHttpUrl('javascript:alert(1)'), false);
+  assert.equal(isSafeHttpUrl('data:text/html,<script>alert(1)</script>'), false);
 });
