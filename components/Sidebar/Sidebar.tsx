@@ -17,6 +17,8 @@ import {
   Code2,
   X,
   Download,
+  FolderHeart,
+  ListVideo,
 } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
 import { PageView } from '@/types';
@@ -39,9 +41,20 @@ export const Sidebar: React.FC = () => {
     channels,
     subscribedChannelIds,
     openChannel,
+    playlists,
+    personalization,
+    playbackPreferences,
+    dismissMiniPlayer,
   } = useApp();
 
+  const { sidebar: sidebarCfg, density } = personalization;
+  const itemPad = density === 'compact' ? 'py-1.5' : 'py-2.5';
+  const subItemPad = density === 'compact' ? 'py-1.5' : 'py-2';
+
   const handleNavClick = (view: PageView, category?: string) => {
+    if (currentView === 'watch' && view !== 'watch' && !playbackPreferences.autoMiniPlayer) {
+      dismissMiniPlayer();
+    }
     setCurrentView(view);
     if (category) {
       setSelectedCategory(category);
@@ -50,6 +63,10 @@ export const Sidebar: React.FC = () => {
       setSearchQuery('');
     }
   };
+
+  const subscribedChannelsPreview = channels
+    .filter((c) => subscribedChannelIds.includes(c.id))
+    .slice(0, 6);
 
   const sidebarContent = (
     <>
@@ -107,7 +124,7 @@ export const Sidebar: React.FC = () => {
         <button
           id="sidebar-nav-trending"
           onClick={() => handleNavClick('trending')}
-          className={`w-full flex items-center gap-4 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors ${
+          className={`w-full flex items-center gap-4 px-3 ${itemPad} rounded-xl text-sm font-medium transition-colors cursor-pointer ${
             currentView === 'trending'
               ? 'bg-[var(--bg-active)] text-[var(--text-primary)] font-semibold'
               : 'text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-[#1f1f1f]'
@@ -118,9 +135,27 @@ export const Sidebar: React.FC = () => {
         </button>
 
         <button
+          id="sidebar-nav-library"
+          onClick={() => handleNavClick('library')}
+          className={`w-full flex items-center justify-between px-3 ${itemPad} rounded-xl text-sm font-medium transition-colors cursor-pointer ${
+            currentView === 'library'
+              ? 'bg-[var(--bg-active)] text-[var(--text-primary)] font-semibold'
+              : 'text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-[#1f1f1f]'
+          }`}
+        >
+          <div className="flex items-center gap-4 min-w-0">
+            <FolderHeart className="w-5 h-5 shrink-0 accent-text" />
+            <span className="truncate">Library</span>
+          </div>
+          {playlists.length > 0 && (
+            <span className="text-xs text-gray-400 font-mono shrink-0">{playlists.length}</span>
+          )}
+        </button>
+
+        <button
           id="sidebar-nav-settings"
           onClick={() => handleNavClick('settings')}
-          className={`w-full flex items-center gap-4 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors ${
+          className={`w-full flex items-center gap-4 px-3 ${itemPad} rounded-xl text-sm font-medium transition-colors cursor-pointer ${
             currentView === 'settings'
               ? 'bg-[var(--bg-active)] text-[var(--text-primary)] font-semibold'
               : 'text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-[#1f1f1f]'
@@ -131,117 +166,170 @@ export const Sidebar: React.FC = () => {
         </button>
       </div>
 
-      {/* SECTION 2: SAVED & PLAYLISTS */}
-      <div className="pt-3 pb-3 border-b border-gray-200 dark:border-[#272727] space-y-1">
-        <div className="px-3 py-1 text-xs font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400">
-          Saved &amp; History
+      {/* SECTION 2: SAVED & PLAYLISTS (Configurable) */}
+      {sidebarCfg.showSavedShortcuts && (
+        <div className="pt-3 pb-3 border-b border-gray-200 dark:border-[#272727] space-y-1">
+          <div className="px-3 py-1 text-xs font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400">
+            Saved &amp; History
+          </div>
+
+          <button
+            id="sidebar-nav-history"
+            onClick={() => handleNavClick('history')}
+            className={`w-full flex items-center justify-between px-3 ${subItemPad} rounded-xl text-sm font-medium transition-colors cursor-pointer ${
+              currentView === 'history'
+                ? 'bg-[var(--bg-active)] text-[var(--text-primary)] font-semibold'
+                : 'text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-[#1f1f1f]'
+            }`}
+          >
+            <div className="flex items-center gap-4 min-w-0">
+              <History className="w-5 h-5 shrink-0 text-amber-500" />
+              <span className="truncate">History</span>
+            </div>
+            <span className="text-xs text-gray-400 font-mono shrink-0">{historyVideoIds.length}</span>
+          </button>
+
+          <button
+            id="sidebar-nav-watch-later"
+            onClick={() => handleNavClick('watchLater')}
+            className={`w-full flex items-center justify-between px-3 ${subItemPad} rounded-xl text-sm font-medium transition-colors cursor-pointer ${
+              currentView === 'watchLater'
+                ? 'bg-[var(--bg-active)] text-[var(--text-primary)] font-semibold'
+                : 'text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-[#1f1f1f]'
+            }`}
+          >
+            <div className="flex items-center gap-4 min-w-0">
+              <Clock className="w-5 h-5 shrink-0 text-emerald-500" />
+              <span className="truncate">Watch Later</span>
+            </div>
+            <span className="text-xs text-gray-400 font-mono shrink-0">{watchLaterIds.length}</span>
+          </button>
+
+          <button
+            id="sidebar-nav-liked"
+            onClick={() => handleNavClick('liked')}
+            className={`w-full flex items-center justify-between px-3 ${subItemPad} rounded-xl text-sm font-medium transition-colors cursor-pointer ${
+              currentView === 'liked'
+                ? 'bg-[var(--bg-active)] text-[var(--text-primary)] font-semibold'
+                : 'text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-[#1f1f1f]'
+            }`}
+          >
+            <div className="flex items-center gap-4 min-w-0">
+              <ThumbsUp className="w-5 h-5 shrink-0 text-rose-500" />
+              <span className="truncate">Liked Videos</span>
+            </div>
+            <span className="text-xs text-gray-400 font-mono shrink-0">{likedVideoIds.length}</span>
+          </button>
         </div>
+      )}
 
-        <button
-          id="sidebar-nav-history"
-          onClick={() => handleNavClick('history')}
-          className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-sm font-medium transition-colors ${
-            currentView === 'history'
-              ? 'bg-[var(--bg-active)] text-[var(--text-primary)] font-semibold'
-              : 'text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-[#1f1f1f]'
-          }`}
-        >
-          <div className="flex items-center gap-4 min-w-0">
-            <History className="w-5 h-5 shrink-0 text-amber-500" />
-            <span className="truncate">History</span>
-          </div>
-          <span className="text-xs text-gray-400 font-mono shrink-0">{historyVideoIds.length}</span>
-        </button>
-
-        <button
-          id="sidebar-nav-watch-later"
-          onClick={() => handleNavClick('watchLater')}
-          className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-sm font-medium transition-colors ${
-            currentView === 'watchLater'
-              ? 'bg-[var(--bg-active)] text-[var(--text-primary)] font-semibold'
-              : 'text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-[#1f1f1f]'
-          }`}
-        >
-          <div className="flex items-center gap-4 min-w-0">
-            <Clock className="w-5 h-5 shrink-0 text-emerald-500" />
-            <span className="truncate">Watch Later</span>
-          </div>
-          <span className="text-xs text-gray-400 font-mono shrink-0">{watchLaterIds.length}</span>
-        </button>
-
-        <button
-          id="sidebar-nav-liked"
-          onClick={() => handleNavClick('liked')}
-          className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-sm font-medium transition-colors ${
-            currentView === 'liked'
-              ? 'bg-[var(--bg-active)] text-[var(--text-primary)] font-semibold'
-              : 'text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-[#1f1f1f]'
-          }`}
-        >
-          <div className="flex items-center gap-4 min-w-0">
-            <ThumbsUp className="w-5 h-5 shrink-0 text-rose-500" />
-            <span className="truncate">Liked Videos</span>
-          </div>
-          <span className="text-xs text-gray-400 font-mono shrink-0">{likedVideoIds.length}</span>
-        </button>
-      </div>
-
-      {/* SECTION 3: EXPLORE CATEGORIES */}
-      <div className="pt-3 pb-3 border-b border-gray-200 dark:border-[#272727]">
-        <h4 className="px-3 text-xs font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400 mb-2">
-          Explore Topics
-        </h4>
-        <div className="space-y-0.5">
-          {[
-            { label: 'Trending Viral', icon: Flame, category: 'Trending' },
-            { label: 'Coding & Tech', icon: Lightbulb, category: 'Coding' },
-            { label: 'Next.js & React', icon: Video, category: 'Next.js' },
-            { label: 'AI & Machine Learning', icon: Radio, category: 'Artificial Intelligence' },
-            { label: 'Web Development', icon: Compass, category: 'Web Development' },
-          ].map((cat) => (
+      {/* SECTION 2B: CUSTOM PLAYLISTS QUICK LIST (Configurable) */}
+      {sidebarCfg.showPlaylists && playlists.length > 0 && (
+        <div className="pt-3 pb-3 border-b border-gray-200 dark:border-[#272727] space-y-0.5">
+          <h4 className="px-3 text-xs font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400 mb-1.5">
+            Playlists
+          </h4>
+          {playlists.slice(0, 5).map((pl) => (
             <button
-              key={cat.label}
-              id={`explore-cat-${cat.category.replace(/\s+/g, '-').toLowerCase()}`}
-              onClick={() => {
-                setSelectedCategory(cat.category);
-                setCurrentView('home');
-                setActiveVideo(null);
-              }}
-              className="w-full flex items-center gap-4 px-3 py-2 rounded-xl text-xs font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-[#1f1f1f] transition-colors"
+              key={`sb-pl-${pl.id}`}
+              onClick={() => handleNavClick('library')}
+              className="w-full flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl text-xs font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-[#1f1f1f] transition-colors cursor-pointer"
             >
-              <cat.icon className="w-4 h-4 text-gray-500 shrink-0" />
-              <span className="truncate">{cat.label}</span>
+              <div className="flex items-center gap-3 min-w-0">
+                <ListVideo className="w-4 h-4 text-gray-400 shrink-0" />
+                <span className="truncate">{pl.title}</span>
+              </div>
+              <span className="text-[10px] text-gray-400 font-mono">{pl.videoIds.length}</span>
             </button>
           ))}
         </div>
-      </div>
+      )}
 
-      {/* PWA INSTALL PROMPT IN SIDEBAR */}
-      <div className="pt-3 px-1">
-        <button
-          id="sidebar-install-app-btn"
-          onClick={() => {
-            if (typeof window !== 'undefined') {
-              window.dispatchEvent(new CustomEvent('open-pwa-install'));
-            }
-          }}
-          className="w-full p-2.5 bg-gradient-to-r from-red-600/10 to-red-500/5 dark:from-red-600/20 dark:to-red-500/10 hover:from-red-600/20 hover:to-red-500/15 border border-red-500/20 dark:border-red-500/30 rounded-xl flex items-center justify-between gap-2 group transition-all text-left cursor-pointer"
-        >
-          <div className="flex items-center gap-2.5 min-w-0">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/icon.svg" alt="App Icon" className="w-5 h-5 shrink-0 object-contain" />
-            <div className="min-w-0">
-              <p className="text-xs font-bold text-gray-900 dark:text-white truncate group-hover:text-red-500 transition-colors">
-                Install NextTube
-              </p>
-              <p className="text-[10px] text-gray-500 dark:text-gray-400 truncate">
-                Layar Utama / Desktop
-              </p>
-            </div>
+      {/* SECTION 2C: SUBSCRIBED CHANNELS QUICK LIST (Configurable) */}
+      {sidebarCfg.showSubscribedChannels && subscribedChannelsPreview.length > 0 && (
+        <div className="pt-3 pb-3 border-b border-gray-200 dark:border-[#272727] space-y-0.5">
+          <h4 className="px-3 text-xs font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400 mb-1.5">
+            Subscriptions
+          </h4>
+          {subscribedChannelsPreview.map((ch) => (
+            <button
+              key={`sb-ch-${ch.id}`}
+              onClick={() => openChannel(ch)}
+              className="w-full flex items-center gap-3 px-3 py-1.5 rounded-xl text-xs font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-[#1f1f1f] transition-colors cursor-pointer"
+            >
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={ch.avatar}
+                alt={ch.title}
+                className="w-5 h-5 rounded-full object-cover shrink-0 border border-[var(--border-default)]"
+                referrerPolicy="no-referrer"
+              />
+              <span className="truncate">{ch.title}</span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* SECTION 3: EXPLORE CATEGORIES (Configurable) */}
+      {sidebarCfg.showExploreTopics && (
+        <div className="pt-3 pb-3 border-b border-gray-200 dark:border-[#272727]">
+          <h4 className="px-3 text-xs font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400 mb-2">
+            Explore Topics
+          </h4>
+          <div className="space-y-0.5">
+            {[
+              { label: 'Trending Viral', icon: Flame, category: 'Trending' },
+              { label: 'Coding & Tech', icon: Lightbulb, category: 'Coding' },
+              { label: 'Next.js & React', icon: Video, category: 'Next.js' },
+              { label: 'AI & Machine Learning', icon: Radio, category: 'Artificial Intelligence' },
+              { label: 'Web Development', icon: Compass, category: 'Web Development' },
+            ].map((cat) => (
+              <button
+                key={cat.label}
+                id={`explore-cat-${cat.category.replace(/\s+/g, '-').toLowerCase()}`}
+                onClick={() => {
+                  setSelectedCategory(cat.category);
+                  setCurrentView('home');
+                  setActiveVideo(null);
+                }}
+                className="w-full flex items-center gap-4 px-3 py-2 rounded-xl text-xs font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-[#1f1f1f] transition-colors cursor-pointer"
+              >
+                <cat.icon className="w-4 h-4 text-gray-500 shrink-0" />
+                <span className="truncate">{cat.label}</span>
+              </button>
+            ))}
           </div>
-          <Download className="w-4 h-4 text-red-600 dark:text-red-400 shrink-0 group-hover:scale-110 transition-transform" />
-        </button>
-      </div>
+        </div>
+      )}
+
+      {/* PWA INSTALL PROMPT IN SIDEBAR (Configurable) */}
+      {sidebarCfg.showInstallPrompt && (
+        <div className="pt-3 px-1">
+          <button
+            id="sidebar-install-app-btn"
+            onClick={() => {
+              if (typeof window !== 'undefined') {
+                window.dispatchEvent(new CustomEvent('open-pwa-install'));
+              }
+            }}
+            className="w-full p-2.5 accent-soft-bg border border-[var(--border-default)] hover:border-[var(--accent)] rounded-xl flex items-center justify-between gap-2 group transition-all text-left cursor-pointer"
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src="/icon.svg" alt="App Icon" className="w-5 h-5 shrink-0 object-contain" />
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-gray-900 dark:text-white truncate group-hover:text-[var(--accent)] transition-colors">
+                  Install NextTube
+                </p>
+                <p className="text-[10px] text-gray-500 dark:text-gray-400 truncate">
+                  Home Screen / Desktop
+                </p>
+              </div>
+            </div>
+            <Download className="w-4 h-4 accent-text shrink-0 group-hover:scale-110 transition-transform" />
+          </button>
+        </div>
+      )}
 
       {/* DEVELOPER CREDIT IN SIDEBAR */}
       <div className="pt-2 px-1">
@@ -317,6 +405,7 @@ export const Sidebar: React.FC = () => {
             { icon: Home, label: 'Home', view: 'home' as PageView },
             { customIcon: ShortsIcon, label: 'Shorts', view: 'shorts' as PageView },
             { icon: Tv, label: 'Langganan', view: 'subscriptions' as PageView },
+            { icon: FolderHeart, label: 'Library', view: 'library' as PageView },
             { icon: Flame, label: 'Trending', view: 'trending' as PageView },
             { icon: Settings, label: 'Settings', view: 'settings' as PageView },
           ].map((item) => {

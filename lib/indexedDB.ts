@@ -89,10 +89,13 @@ export async function setStoredItem<T>(key: string, value: T): Promise<void> {
       const req = store.put({ key, value });
 
       req.onsuccess = () => {
-        // Also mirror to localStorage as backup
+        // Also mirror to localStorage as backup (skip very large payloads gracefully)
         try {
           if (typeof window !== 'undefined') {
-            localStorage.setItem(`nexttube_${key}`, JSON.stringify(value));
+            const serialized = JSON.stringify(value);
+            if (serialized.length < 1_500_000) {
+              localStorage.setItem(`nexttube_${key}`, serialized);
+            }
           }
         } catch {}
         resolve();
@@ -110,4 +113,103 @@ export async function setStoredItem<T>(key: string, value: T): Promise<void> {
       }
     } catch {}
   }
+}
+
+export async function removeStoredItem(key: string): Promise<void> {
+  try {
+    const db = await openDB();
+    await new Promise<void>((resolve) => {
+      const tx = db.transaction('userState', 'readwrite');
+      const store = tx.objectStore('userState');
+      const req = store.delete(key);
+      req.onsuccess = () => resolve();
+      req.onerror = () => resolve();
+    });
+  } catch {
+    // ignore
+  }
+  try {
+    if (typeof window !== 'undefined') {
+      localStorage.removeItem(`nexttube_${key}`);
+    }
+  } catch {}
+}
+
+export interface StorageKeyBreakdown {
+  key: string;
+  bytes: number;
+  itemCount?: number;
+}
+
+export interface StorageEstimateReport {
+  keys: StorageKeyBreakdown[];
+  totalAppBytes: number;
+  browserUsageBytes: number | null;
+  browserQuotaBytes: number | null;
+}
+
+export async function getStorageUsageReport(): Promise<StorageEstimateReport> {
+  const keys: StorageKeyBreakdown[] = [];
+  let totalAppBytes = 0;
+
+  try {
+    const db = await openDB();
+    const records = await new Promise<{ key: string; value: unknown }[]>((resolve) => {
+      const tx = db.transaction('userState', 'readonly');
+      const store = tx.objectStore('userState');
+      const req = store.getAll();
+      req.onsuccess = () => resolve(Array.isArray(req.result) ? req.result : []);
+      req.onerror = () => resolve([]);
+    });
+
+    for (const rec of records) {
+      if (!rec || typeof rec.key !== 'string') continue;
+      let bytes = 0;
+      try {
+        bytes = new Blob([JSON.stringify(rec.value)]).size;
+      } catch {
+        bytes = String(rec.value || '').length * 2;
+      }
+      const itemCount = Array.isArray(rec.value)
+        ? rec.value.length
+        : rec.value && typeof rec.value === 'object'
+        ? Object.keys(rec.value as Record<string, unknown>).length
+        : undefined;
+      keys.push({ key: rec.key, bytes, itemCount });
+      totalAppBytes += bytes;
+    }
+  } catch {
+    // Fallback to localStorage inspection
+    if (typeof window !== 'undefined') {
+      try {
+        for (let i = 0; i < localStorage.length; i++) {
+          const k = localStorage.key(i);
+          if (!k || !k.startsWith('nexttube_')) continue;
+          const val = localStorage.getItem(k) || '';
+          const bytes = new Blob([val]).size;
+          keys.push({ key: k.replace(/^nexttube_/, ''), bytes });
+          totalAppBytes += bytes;
+        }
+      } catch {}
+    }
+  }
+
+  keys.sort((a, b) => b.bytes - a.bytes);
+
+  let browserUsageBytes: number | null = null;
+  let browserQuotaBytes: number | null = null;
+  if (typeof navigator !== 'undefined' && navigator.storage && typeof navigator.storage.estimate === 'function') {
+    try {
+      const est = await navigator.storage.estimate();
+      if (typeof est.usage === 'number') browserUsageBytes = est.usage;
+      if (typeof est.quota === 'number') browserQuotaBytes = est.quota;
+    } catch {}
+  }
+
+  return {
+    keys,
+    totalAppBytes,
+    browserUsageBytes,
+    browserQuotaBytes,
+  };
 }

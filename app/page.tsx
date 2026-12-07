@@ -11,6 +11,9 @@ import { ShortsView } from '@/components/Shorts/ShortsView';
 import { SubscriptionsView } from '@/components/Subscriptions/SubscriptionsView';
 import { SettingsView } from '@/components/Settings/SettingsView';
 import { ChannelView } from '@/components/Channel/ChannelView';
+import { LibraryView } from '@/components/Library/LibraryView';
+import { AddToPlaylistModal } from '@/components/Library/AddToPlaylistModal';
+import { GlobalShortcuts } from '@/components/Shortcuts/GlobalShortcuts';
 import { FloatingMiniPlayer } from '@/components/FloatingPlayer/FloatingMiniPlayer';
 import { VoiceSearchModal } from '@/components/Navbar/VoiceSearchModal';
 import { UploadModal } from '@/components/Navbar/UploadModal';
@@ -24,6 +27,7 @@ export default function Home() {
   const isWatchMode = currentView === 'watch' && activeVideo !== null;
   const isShortsMode = currentView === 'shorts';
   const isSubscriptionsMode = currentView === 'subscriptions';
+  const isLibraryMode = currentView === 'library';
   const isSettingsMode = currentView === 'settings';
   const isChannelMode = currentView === 'channel';
 
@@ -51,6 +55,8 @@ export default function Home() {
             <ShortsView />
           ) : isSubscriptionsMode ? (
             <SubscriptionsView />
+          ) : isLibraryMode ? (
+            <LibraryView />
           ) : isSettingsMode ? (
             <SettingsView />
           ) : isChannelMode ? (
@@ -70,7 +76,9 @@ export default function Home() {
       {/* Mobile Bottom Navigation Bar (hidden on desktop) */}
       <BottomNav />
 
-      {/* Global Interactive Modals */}
+      {/* Global Interactive Modals & Keyboard Shortcuts */}
+      <GlobalShortcuts />
+      <AddToPlaylistModal />
       <VoiceSearchModal />
       <UploadModal />
       <ShareModal />

@@ -2,50 +2,179 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
+/* ==========================================================================
+   NextTube V2.6 — Centralized Design Tokens, Density & Accent Helpers
+   ========================================================================== */
 :root {
   --bg-main: #ffffff;
-  --bg-secondary: #f8fafc;
-  --bg-hover: #f1f5f9;
-  --bg-active: #e2e8f0;
-  --text-primary: #0f172a;
-  --border-default: #e2e8f0;
+  --bg-secondary: #f9f9f9;
+  --bg-elevated: #ffffff;
+  --bg-hover: #f2f2f2;
+  --bg-active: #e5e5e5;
+  --bg-chip: #f2f2f2;
+  --bg-chip-hover: #e5e5e5;
+  --text-primary: #0f0f0f;
+  --text-secondary: #606060;
+  --text-muted: #717171;
+  --border-default: #e5e5e5;
+  --border-subtle: #eeeeee;
   --accent: #dc2626;
   --accent-hover: #b91c1c;
+  --accent-soft: rgba(220, 38, 38, 0.12);
+  --focus-ring: #2563eb;
+  --surface-overlay: rgba(0, 0, 0, 0.6);
+  --navbar-height: 3.5rem;
+  --bottom-nav-height: 3.5rem;
   --radius-card: 0.75rem;
+  --radius-control: 9999px;
+  --grid-gap-x: 1rem;
+  --grid-gap-y: 2rem;
+  --card-padding: 0.75rem;
+  --sidebar-item-py: 0.625rem;
 }
 
 .dark {
   --bg-main: #0f0f0f;
   --bg-secondary: #181818;
-  --bg-hover: #222222;
-  --bg-active: #272727;
-  --text-primary: #f8fafc;
-  --border-default: #272727;
+  --bg-elevated: #212121;
+  --bg-hover: #272727;
+  --bg-active: #303030;
+  --bg-chip: #272727;
+  --bg-chip-hover: #383838;
+  --text-primary: #f1f1f1;
+  --text-secondary: #aaaaaa;
+  --text-muted: #888888;
+  --border-default: #303030;
+  --border-subtle: #242424;
   --accent: #ef4444;
   --accent-hover: #dc2626;
+  --accent-soft: rgba(239, 68, 68, 0.18);
+  --focus-ring: #60a5fa;
+  --surface-overlay: rgba(0, 0, 0, 0.72);
 }
 
-/* Hide scrollbar lines universally across all layouts, drawers, sidebars, and containers */
-*,
-*::before,
-*::after {
-  scrollbar-width: none !important;
-  -ms-overflow-style: none !important;
+/* Density modes */
+html[data-density='compact'] {
+  --radius-card: 0.55rem;
+  --grid-gap-x: 0.75rem;
+  --grid-gap-y: 1.25rem;
+  --card-padding: 0.5rem;
+  --sidebar-item-py: 0.425rem;
 }
 
+/* Accent utility helpers */
+.accent-bg {
+  background-color: var(--accent);
+}
+.accent-bg:hover {
+  background-color: var(--accent-hover);
+}
+.accent-text {
+  color: var(--accent);
+}
+.accent-soft-bg {
+  background-color: var(--accent-soft);
+}
+.accent-border {
+  border-color: var(--accent);
+}
+
+/* Typography & Base */
+html {
+  color-scheme: light;
+  scroll-behavior: smooth;
+}
+
+html.dark {
+  color-scheme: dark;
+}
+
+body {
+  background-color: var(--bg-main);
+  color: var(--text-primary);
+  font-family: var(--font-sans), ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  transition: background-color 0.15s ease, color 0.15s ease;
+  overflow-x: hidden;
+}
+
+/* Accessible focus rings */
+:where(button, a, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* Subtle custom scrollbars for desktop usability */
 ::-webkit-scrollbar {
-  display: none !important;
-  width: 0px !important;
-  height: 0px !important;
+  width: 6px;
+  height: 6px;
 }
 
-html,
-body {
-  scrollbar-width: none !important;
-  -ms-overflow-style: none !important;
+::-webkit-scrollbar-track {
+  background: transparent;
 }
 
-/* Base theme transitions */
-body {
-  transition: background-color 0.2s ease, color 0.2s ease;
+::-webkit-scrollbar-thumb {
+  background: rgba(128, 128, 128, 0.3);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(128, 128, 128, 0.5);
+}
+
+/* Utility to hide scrollbars where horizontal chip rails or vertical reels need clean edges */
+.no-scrollbar,
+.scrollbar-none {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.no-scrollbar::-webkit-scrollbar,
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+/* Safe area helpers for mobile notches & iOS home indicator */
+.safe-area-bottom {
+  padding-bottom: max(0.25rem, env(safe-area-inset-bottom));
+}
+
+.safe-area-top {
+  padding-top: env(safe-area-inset-top);
+}
+
+/* Shimmer animation for Skeletons */
+@keyframes shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+/* Reduced motion support (OS preference + explicit user setting) */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+html.reduce-motion *,
+html.reduce-motion *::before,
+html.reduce-motion *::after,
+[data-reduced-motion="true"] *,
+[data-reduced-motion="true"] *::before,
+[data-reduced-motion="true"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
 }

@@ -1,10 +1,10 @@
 'use client';
 
 import React, { useState } from 'react';
-import { ThumbsUp, ThumbsDown, MessageSquare, Pin, ArrowUpDown, Send, Smile } from 'lucide-react';
+import { ThumbsUp, MessageSquare, Pin, ArrowUpDown, Send } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
 import { Comment } from '@/types';
-import { Surface } from '@/components/common';
+import { ChannelAvatar, Button } from '@/components/common';
 
 interface CommentSectionProps {
   videoId: string;
@@ -22,7 +22,6 @@ export const CommentSection: React.FC<CommentSectionProps> = ({ videoId, comment
   const handleAddComment = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newCommentText.trim()) return;
-
     addComment(videoId, newCommentText.trim());
     setNewCommentText('');
     setIsFocused(false);
@@ -35,31 +34,31 @@ export const CommentSection: React.FC<CommentSectionProps> = ({ videoId, comment
     return b.id.localeCompare(a.id);
   });
 
+  const totalDisplayed = videoComments.length > 0 ? Math.max(videoComments.length, commentsCount) : commentsCount;
+
   return (
-    <section id="video-comments-section" className="mt-6 pt-6 border-t border-gray-200 dark:border-[#272727]">
-      {/* Comments Header & Sort */}
-      <div className="flex items-center justify-between gap-4 mb-5">
-        <div className="flex items-center gap-3">
-          <MessageSquare className="w-5 h-5 text-[var(--accent)] shrink-0" />
-          <h3 className="text-base sm:text-lg font-bold text-gray-900 dark:text-white">
-            {videoComments.length + commentsCount} Komentar
+    <section id="video-comments-section" className="mt-6 pt-6 border-t border-[var(--border-default)]">
+      <div className="flex items-center justify-between gap-4 mb-4">
+        <div className="flex items-center gap-2.5">
+          <MessageSquare className="w-5 h-5 text-[#FF0033] shrink-0" />
+          <h3 className="text-base sm:text-lg font-bold text-[var(--text-primary)]">
+            {totalDisplayed > 0 ? `${totalDisplayed.toLocaleString()} Comments` : 'Local Notes & Comments'}
           </h3>
         </div>
 
-        <div className="flex items-center gap-1.5 text-xs font-semibold text-gray-600 dark:text-gray-400">
+        <button
+          id="comments-sort-toggle-btn"
+          type="button"
+          onClick={() => setSortBy(sortBy === 'top' ? 'newest' : 'top')}
+          className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+        >
           <ArrowUpDown className="w-3.5 h-3.5" />
-          <button
-            id="comments-sort-toggle-btn"
-            onClick={() => setSortBy(sortBy === 'top' ? 'newest' : 'top')}
-            className="hover:text-red-600 dark:hover:text-red-400 transition-colors uppercase tracking-wider text-[11px]"
-          >
-            {sortBy === 'top' ? 'Terpopuler' : 'Terbaru'}
-          </button>
-        </div>
+          <span>{sortBy === 'top' ? 'Top' : 'Newest'}</span>
+        </button>
       </div>
 
-      {/* Add Comment Input Form - Avatar removed as requested */}
-      <Surface muted className="mb-7 p-3.5 sm:p-4 focus-within:border-[var(--accent)] transition-all">
+      {/* Add Local Comment */}
+      <div className="mb-6 p-3.5 rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-default)] focus-within:border-[var(--focus-ring)]">
         <form onSubmit={handleAddComment} className="w-full">
           <textarea
             id="add-comment-textarea"
@@ -67,129 +66,100 @@ export const CommentSection: React.FC<CommentSectionProps> = ({ videoId, comment
             value={newCommentText}
             onFocus={() => setIsFocused(true)}
             onChange={(e) => setNewCommentText(e.target.value)}
-            placeholder="Tulis komentar Anda di sini..."
-            className="w-full bg-transparent border-0 focus:outline-none text-sm text-gray-900 dark:text-gray-100 placeholder-gray-400 dark:placeholder-gray-500 resize-none transition-all"
+            placeholder="Write a local comment or video note..."
+            className="w-full bg-transparent border-0 focus:outline-none text-sm text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] resize-none"
           />
 
-          <div className="flex items-center justify-between pt-2 border-t border-gray-200/80 dark:border-[#2b2b2b] mt-2">
-            <div className="flex items-center gap-1.5 text-xs text-gray-400 dark:text-gray-500">
-              <span className="text-[11px]">Komentar publik</span>
-            </div>
+          <div className="flex items-center justify-between pt-2 border-t border-[var(--border-subtle)] mt-2">
+            <span className="text-[11px] text-[var(--text-secondary)]">
+              Saved locally in this browser
+            </span>
 
             <div className="flex items-center gap-2">
               {isFocused && (
-                <button
-                  type="button"
+                <Button
                   id="cancel-comment-btn"
+                  variant="ghost"
+                  size="xs"
                   onClick={() => {
                     setNewCommentText('');
                     setIsFocused(false);
                   }}
-                  className="px-3.5 py-1.5 text-xs font-semibold text-gray-600 dark:text-gray-300 hover:bg-gray-200/70 dark:hover:bg-[#282828] rounded-full transition-colors"
                 >
-                  Batal
-                </button>
+                  Cancel
+                </Button>
               )}
-              <button
+              <Button
                 type="submit"
                 id="submit-comment-btn"
+                variant="primary"
+                size="xs"
                 disabled={!newCommentText.trim()}
-                className="px-4 py-1.5 bg-red-600 hover:bg-red-700 disabled:opacity-40 text-white text-xs font-semibold rounded-full shadow-xs transition-all flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
               >
                 <Send className="w-3.5 h-3.5" />
-                <span>Kirim</span>
-              </button>
+                <span>Post</span>
+              </Button>
             </div>
           </div>
         </form>
-      </Surface>
+      </div>
 
-      {/* Comments List */}
-      <div className="space-y-4 sm:space-y-5">
+      {/* List */}
+      <div className="space-y-3">
         {sortedComments.length === 0 ? (
-          <div className="py-8 text-center text-xs text-gray-500 dark:text-gray-400">
-            Belum ada komentar. Jadilah yang pertama berkomentar!
-          </div>
+          <p className="py-6 text-center text-xs text-[var(--text-secondary)]">
+            No local comments yet. Add a note or comment above.
+          </p>
         ) : (
           sortedComments.map((comment) => (
             <div
               key={comment.id}
               id={`comment-${comment.id}`}
-              className="p-3 sm:p-3.5 rounded-xl bg-transparent hover:bg-gray-50 dark:hover:bg-[#161616] border border-transparent hover:border-gray-200/60 dark:hover:border-[#252525] transition-all group"
+              className="p-3 rounded-xl hover:bg-[var(--bg-secondary)] transition-colors flex items-start gap-3"
             >
-              <div className="flex items-start gap-3">
-                {/* Author Avatar or Initial Badge */}
-                <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-full overflow-hidden bg-gray-200 dark:bg-[#2a2a2a] shrink-0 border border-gray-200 dark:border-[#353535]">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={comment.authorAvatar || `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(comment.authorName || 'User')}&backgroundColor=dc2626`}
-                    alt={comment.authorName}
-                    className="w-full h-full object-cover"
-                    referrerPolicy="no-referrer"
-                    onError={(e) => {
-                      e.currentTarget.src = `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(comment.authorName || 'User')}&backgroundColor=dc2626`;
-                    }}
-                  />
+              <ChannelAvatar src={comment.authorAvatar} name={comment.authorName} size="sm" />
+              <div className="flex-1 min-w-0">
+                {comment.pinned && (
+                  <div className="flex items-center gap-1 text-[11px] font-semibold text-[#FF0033] mb-1">
+                    <Pin className="w-3 h-3" />
+                    <span>Pinned</span>
+                  </div>
+                )}
+
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-xs font-bold text-[var(--text-primary)]">{comment.authorName}</span>
+                  <span className="text-[11px] text-[var(--text-secondary)]">&bull; {comment.createdAt}</span>
                 </div>
 
-                <div className="flex-1 min-w-0">
-                  {/* Pinned badge */}
-                  {comment.pinned && (
-                    <div className="flex items-center gap-1 text-[11px] font-semibold text-red-600 dark:text-red-400 mb-1">
-                      <Pin className="w-3 h-3 fill-red-600" />
-                      <span>Disematkan oleh kreator</span>
-                    </div>
-                  )}
+                <p className="text-xs sm:text-sm text-[var(--text-primary)] mt-1 leading-relaxed whitespace-pre-wrap break-words">
+                  {comment.text}
+                </p>
 
-                  {/* Author & Time */}
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-xs font-bold text-gray-900 dark:text-white">
-                      {comment.authorName}
-                    </span>
-                    <span className="text-[11px] text-gray-500 dark:text-gray-400">
-                      &bull; {comment.createdAt}
-                    </span>
-                  </div>
+                <div className="flex items-center gap-4 mt-2">
+                  <button
+                    id={`like-comment-${comment.id}`}
+                    type="button"
+                    onClick={() => toggleCommentLike(videoId, comment.id)}
+                    className={`flex items-center gap-1.5 text-xs cursor-pointer ${
+                      comment.isLiked ? 'text-[#FF0033] font-bold' : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    <ThumbsUp className={`w-3.5 h-3.5 ${comment.isLiked ? 'fill-current' : ''}`} />
+                    {comment.likes > 0 && <span>{comment.likes}</span>}
+                  </button>
 
-                  {/* Comment Text */}
-                  <p className="text-xs sm:text-sm text-gray-800 dark:text-gray-200 mt-1 leading-relaxed whitespace-pre-wrap break-words">
-                    {comment.text}
-                  </p>
-
-                  {/* Like / Dislike / Reply Controls */}
-                  <div className="flex items-center gap-4 mt-2.5">
-                    <button
-                      id={`like-comment-${comment.id}`}
-                      onClick={() => toggleCommentLike(videoId, comment.id)}
-                      className={`flex items-center gap-1.5 text-xs transition-colors cursor-pointer ${
-                        comment.isLiked
-                          ? 'text-red-600 dark:text-red-400 font-bold'
-                          : 'text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white'
-                      }`}
-                    >
-                      <ThumbsUp className={`w-3.5 h-3.5 ${comment.isLiked ? 'fill-red-600 dark:fill-red-400' : ''}`} />
-                      <span>{comment.likes > 0 ? comment.likes : ''}</span>
-                    </button>
-
-                    <button
-                      id={`dislike-comment-${comment.id}`}
-                      className="text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white transition-colors cursor-pointer"
-                    >
-                      <ThumbsDown className="w-3.5 h-3.5" />
-                    </button>
-
-                    <button
-                      id={`reply-comment-${comment.id}`}
-                      onClick={() => {
-                        setNewCommentText(`@${comment.authorName} `);
-                        setIsFocused(true);
-                        document.getElementById('add-comment-textarea')?.focus();
-                      }}
-                      className="text-xs font-semibold text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white transition-colors cursor-pointer"
-                    >
-                      Balas
-                    </button>
-                  </div>
+                  <button
+                    id={`reply-comment-${comment.id}`}
+                    type="button"
+                    onClick={() => {
+                      setNewCommentText(`@${comment.authorName} `);
+                      setIsFocused(true);
+                      document.getElementById('add-comment-textarea')?.focus();
+                    }}
+                    className="text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                  >
+                    Reply
+                  </button>
                 </div>
               </div>
             </div>

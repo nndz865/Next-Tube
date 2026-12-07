@@ -1,18 +1,66 @@
 'use client';
 
 import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { Video, Channel, Comment, User, NotificationItem, PageView, SponsorBlockSettings, SponsorCategory, DeArrowSettings } from '@/types';
+import {
+  Video,
+  Channel,
+  Comment,
+  User,
+  LocalProfile,
+  NotificationItem,
+  PageView,
+  SponsorBlockSettings,
+  SponsorCategory,
+  DeArrowSettings,
+  PersonalizationSettings,
+  SidebarConfig,
+  CategoryPreferences,
+  HomepageSectionConfig,
+  PlaybackPreferences,
+  WatchProgressEntry,
+  SearchHistoryEntry,
+  CustomPlaylist,
+  PlaylistFolder,
+} from '@/types';
 import { INITIAL_VIDEOS, INITIAL_COMMENTS } from '@/data/videos';
 import { INITIAL_CHANNELS } from '@/data/channels';
 import { INITIAL_SHORTS } from '@/data/shorts';
 import { DEFAULT_SPONSORBLOCK_SETTINGS } from '@/lib/sponsorblock';
 import { DEFAULT_DEARROW_SETTINGS } from '@/lib/dearrow';
 import { getStoredItem, setStoredItem } from '@/lib/indexedDB';
-import { filterFreshVideos, isFreshAndHotVideo } from '@/lib/video-freshness';
+import {
+  DEFAULT_PERSONALIZATION_SETTINGS,
+  DEFAULT_PLAYBACK_PREFERENCES,
+  normalizePersonalizationSettings,
+  normalizePlaybackPreferences,
+  applyPersonalizationToDocument,
+} from '@/lib/preferences';
+import { deduplicateListByYoutubeId } from '@/lib/library';
+import { BackupPayloadV2, createBackupPayload } from '@/lib/backup';
+import { ProfileProvider, useProfile } from './ProfileContext';
+
+export type PlayerCommandType =
+  | 'toggle-play'
+  | 'seek-delta'
+  | 'toggle-mute'
+  | 'set-rate'
+  | 'toggle-fullscreen';
+
+export interface PlayerCommand {
+  type: PlayerCommandType;
+  value?: number;
+  ts: number;
+}
 
 interface AppContextType {
   user: User | null;
   setUser: (user: User | null) => void;
+  profiles: LocalProfile[];
+  createLocalProfile: (input: { name: string; avatar?: string; handle?: string }) => LocalProfile | null;
+  updateLocalProfile: (partial: Partial<LocalProfile>) => void;
+  switchLocalProfile: (profileId: string) => void;
+  deleteLocalProfile: (profileId: string) => void;
+  resetLocalProfile: () => void;
   signInDemoUser: () => void;
   signOut: () => void;
   isLoginModalOpen: boolean;
@@ -67,9 +115,56 @@ interface AppContextType {
   searchQuery: string;
   setSearchQuery: (query: string) => void;
   searchHistory: string[];
+  searchHistoryEntries: SearchHistoryEntry[];
   addSearchHistory: (query: string) => void;
   removeSearchHistory: (query: string) => void;
+  togglePinSearchHistory: (query: string) => void;
   clearSearchHistory: () => void;
+
+  // Discovery error & network state
+  feedError: string | null;
+  setFeedError: (error: string | null) => void;
+  retryCurrentFeed: () => Promise<void>;
+  isOnline: boolean;
+
+  // Personalization
+  personalization: PersonalizationSettings;
+  updatePersonalization: (partial: Partial<PersonalizationSettings>) => void;
+  updateSidebarConfig: (partial: Partial<SidebarConfig>) => void;
+  updateCategoryPreferences: (partial: Partial<CategoryPreferences>) => void;
+  updateHomepageSections: (sections: HomepageSectionConfig[]) => void;
+  resetPersonalization: () => void;
+
+  // Playback Preferences, Resume & Player Command Bus
+  playbackPreferences: PlaybackPreferences;
+  updatePlaybackPreferences: (partial: Partial<PlaybackPreferences>) => void;
+  resetPlaybackPreferences: () => void;
+  toggleTheaterMode: () => void;
+  watchProgressMap: Record<string, WatchProgressEntry>;
+  updateWatchProgress: (videoId: string, currentTime: number, duration: number, videoObj?: Video) => void;
+  clearWatchProgress: (videoId?: string) => void;
+  playerCommand: PlayerCommand | null;
+  dispatchPlayerCommand: (type: PlayerCommandType, value?: number) => void;
+  isShortcutsModalOpen: boolean;
+  setIsShortcutsModalOpen: (open: boolean) => void;
+
+  // Advanced Library (Playlists, Folders, Deduplication, Backup/Restore, Storage)
+  playlists: CustomPlaylist[];
+  playlistFolders: PlaylistFolder[];
+  createFolder: (name: string, color?: string) => PlaylistFolder;
+  renameFolder: (folderId: string, name: string, color?: string) => void;
+  deleteFolder: (folderId: string) => void;
+  createPlaylist: (title: string, folderId?: string | null, description?: string) => CustomPlaylist;
+  updatePlaylist: (playlistId: string, partial: Partial<Pick<CustomPlaylist, 'title' | 'description' | 'folderId'>>) => void;
+  deletePlaylist: (playlistId: string) => void;
+  addVideoToPlaylist: (playlistId: string, video: Video) => void;
+  removeVideoFromPlaylist: (playlistId: string, videoId: string) => void;
+  playlistModalVideo: Video | null;
+  setPlaylistModalVideo: (video: Video | null) => void;
+  deduplicateLibrary: () => number;
+  exportFullBackup: () => BackupPayloadV2;
+  importValidatedBackup: (data: Partial<BackupPayloadV2['data']>, mode: 'merge' | 'replace') => void;
+  pruneUnusedSavedVideos: () => number;
 
   channels: Channel[];
   subscribedChannelIds: string[];
@@ -171,9 +266,21 @@ const INITIAL_NOTIFICATIONS: NotificationItem[] = [
 
 const AppContext = createContext<AppContextType | undefined>(undefined);
 
-export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [user, setUser] = useState<User | null>(DEFAULT_USER);
-  const [isLoginModalOpen, setIsLoginModalOpen] = useState(false);
+const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const {
+    user,
+    setUser,
+    profiles,
+    createLocalProfile,
+    updateLocalProfile,
+    switchLocalProfile,
+    deleteLocalProfile,
+    resetLocalProfile,
+    signInDemoUser,
+    signOut,
+    isLoginModalOpen,
+    setIsLoginModalOpen,
+  } = useProfile();
   const [videos, setVideos] = useState<Video[]>(INITIAL_VIDEOS);
   const [shorts, setShorts] = useState<Video[]>(INITIAL_SHORTS);
   const [searchResults, setSearchResults] = useState<Video[]>([]);
@@ -183,7 +290,31 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [activeChannel, setActiveChannel] = useState<Channel | null>(null);
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
   const [searchQuery, setSearchQuery] = useState<string>('');
-  const [searchHistory, setSearchHistory] = useState<string[]>([]);
+  const [searchHistoryEntries, setSearchHistoryEntries] = useState<SearchHistoryEntry[]>([]);
+  const searchHistory = useMemo(
+    () =>
+      [...searchHistoryEntries]
+        .sort((a, b) => {
+          if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
+          return b.searchedAt - a.searchedAt;
+        })
+        .map((e) => e.query),
+    [searchHistoryEntries]
+  );
+  const [feedError, setFeedError] = useState<string | null>(null);
+  const [isOnline, setIsOnline] = useState<boolean>(true);
+  const [personalization, setPersonalization] = useState<PersonalizationSettings>(
+    DEFAULT_PERSONALIZATION_SETTINGS
+  );
+  const [playbackPreferences, setPlaybackPreferences] = useState<PlaybackPreferences>(
+    DEFAULT_PLAYBACK_PREFERENCES
+  );
+  const [watchProgressMap, setWatchProgressMap] = useState<Record<string, WatchProgressEntry>>({});
+  const [playerCommand, setPlayerCommand] = useState<PlayerCommand | null>(null);
+  const [isShortcutsModalOpen, setIsShortcutsModalOpen] = useState<boolean>(false);
+  const [playlists, setPlaylists] = useState<CustomPlaylist[]>([]);
+  const [playlistFolders, setPlaylistFolders] = useState<PlaylistFolder[]>([]);
+  const [playlistModalVideo, setPlaylistModalVideo] = useState<Video | null>(null);
   const [channels, setChannels] = useState<Channel[]>(INITIAL_CHANNELS);
   const [subscribedChannelIds, setSubscribedChannelIds] = useState<string[]>([
     'c-sebastian-tedy',
@@ -228,8 +359,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           savedSavedVideos,
           savedDark,
           savedSearchHist,
-          savedDailyVideos,
-          savedDailyDate,
+          savedSearchEntries,
+          savedPersonalization,
+          savedPlayback,
+          savedWatchProgress,
+          savedPlaylists,
+          savedFolders,
         ] = await Promise.all([
           getStoredItem<string[]>('subscribedChannelIds', []),
           getStoredItem<Channel[]>('channels', INITIAL_CHANNELS),
@@ -240,8 +375,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           getStoredItem<Record<string, Video>>('savedVideosMap', {}),
           getStoredItem<boolean | null>('isDarkMode', null),
           getStoredItem<string[]>('searchHistory', []),
-          getStoredItem<Video[]>('dailyHomeVideos', []),
-          getStoredItem<string>('dailyHomeDate', ''),
+          getStoredItem<SearchHistoryEntry[] | null>('searchHistoryEntries', null),
+          getStoredItem<PersonalizationSettings | null>('personalization', null),
+          getStoredItem<PlaybackPreferences | null>('playbackPreferences', null),
+          getStoredItem<Record<string, WatchProgressEntry>>('watchProgressMap', {}),
+          getStoredItem<CustomPlaylist[]>('playlists', []),
+          getStoredItem<PlaylistFolder[]>('playlistFolders', []),
         ]);
 
         if (!isCancelled) {
@@ -317,8 +456,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               setIsDarkMode(true);
             }
           }
-          if (Array.isArray(savedSearchHist)) {
-            // Filter out any leftover initial mock search items
+          if (Array.isArray(savedSearchEntries) && savedSearchEntries.length > 0) {
+            setSearchHistoryEntries(savedSearchEntries);
+          } else if (Array.isArray(savedSearchHist)) {
+            // Migrate legacy string[] search history cleanly
             const cleanedHistory = savedSearchHist.filter(
               (item) =>
                 item &&
@@ -328,11 +469,47 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 item !== 'CS50 AI' &&
                 item !== 'TypeScript Crash Course'
             );
-            setSearchHistory(cleanedHistory);
+            setSearchHistoryEntries(
+              cleanedHistory.map((q, idx) => ({
+                query: q,
+                searchedAt: Date.now() - idx * 1000,
+                count: 1,
+                pinned: false,
+              }))
+            );
           }
 
+          const normalizedPersonalization = normalizePersonalizationSettings(savedPersonalization);
+          setPersonalization(normalizedPersonalization);
+          setPlaybackPreferences(normalizePlaybackPreferences(savedPlayback));
+          if (savedWatchProgress && typeof savedWatchProgress === 'object') {
+            setWatchProgressMap(savedWatchProgress);
+          }
+          if (Array.isArray(savedPlaylists)) setPlaylists(savedPlaylists);
+          if (Array.isArray(savedFolders)) setPlaylistFolders(savedFolders);
+
           if (typeof window !== 'undefined') {
-            setIsSidebarOpen(window.innerWidth >= 1024);
+            setIsOnline(navigator.onLine);
+            setIsSidebarOpen(
+              window.innerWidth >= 1024 ? normalizedPersonalization.sidebar.defaultExpanded : false
+            );
+            // Support PWA manifest shortcut URLs (e.g. /?view=trending, /?view=shorts)
+            const params = new URLSearchParams(window.location.search);
+            const requestedView = params.get('view') as PageView | null;
+            const allowedViews: PageView[] = [
+              'home',
+              'shorts',
+              'subscriptions',
+              'library',
+              'history',
+              'liked',
+              'watchLater',
+              'trending',
+              'settings',
+            ];
+            if (requestedView && allowedViews.includes(requestedView)) {
+              setCurrentView(requestedView);
+            }
           }
 
           setIsHydrated(true);
@@ -394,24 +571,350 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => {
     if (!isHydrated) return;
     setStoredItem('searchHistory', searchHistory);
-  }, [searchHistory, isHydrated]);
+    setStoredItem('searchHistoryEntries', searchHistoryEntries);
+  }, [searchHistory, searchHistoryEntries, isHydrated]);
+
+  useEffect(() => {
+    if (!isHydrated) return;
+    setStoredItem('personalization', personalization);
+    try {
+      localStorage.setItem('nexttube_personalization', JSON.stringify(personalization));
+    } catch {}
+  }, [personalization, isHydrated]);
+
+  useEffect(() => {
+    if (!isHydrated) return;
+    setStoredItem('playbackPreferences', playbackPreferences);
+  }, [playbackPreferences, isHydrated]);
+
+  useEffect(() => {
+    if (!isHydrated) return;
+    setStoredItem('watchProgressMap', watchProgressMap);
+  }, [watchProgressMap, isHydrated]);
+
+  useEffect(() => {
+    if (!isHydrated) return;
+    setStoredItem('playlists', playlists);
+  }, [playlists, isHydrated]);
+
+  useEffect(() => {
+    if (!isHydrated) return;
+    setStoredItem('playlistFolders', playlistFolders);
+  }, [playlistFolders, isHydrated]);
+
+  // Apply personalization tokens (accent color, density, reduced motion) to DOM
+  useEffect(() => {
+    applyPersonalizationToDocument(personalization, isDarkMode);
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const handleMotionChange = () => applyPersonalizationToDocument(personalization, isDarkMode);
+    mq.addEventListener?.('change', handleMotionChange);
+    return () => mq.removeEventListener?.('change', handleMotionChange);
+  }, [personalization, isDarkMode]);
+
+  // Track online / offline connectivity
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleOnline = () => {
+      setIsOnline(true);
+      setFeedError(null);
+    };
+    const handleOffline = () => setIsOnline(false);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
 
   const addSearchHistory = useCallback((query: string) => {
     const trimmed = query.trim();
     if (!trimmed) return;
-    setSearchHistory((prev) => {
-      const filtered = prev.filter((item) => item.toLowerCase() !== trimmed.toLowerCase());
-      return [trimmed, ...filtered].slice(0, 20);
+    setSearchHistoryEntries((prev) => {
+      const existing = prev.find((item) => item.query.toLowerCase() === trimmed.toLowerCase());
+      const rest = prev.filter((item) => item.query.toLowerCase() !== trimmed.toLowerCase());
+      const nextEntry: SearchHistoryEntry = {
+        query: trimmed,
+        searchedAt: Date.now(),
+        count: (existing?.count || 0) + 1,
+        pinned: existing?.pinned || false,
+      };
+      return [nextEntry, ...rest].slice(0, 40);
     });
   }, []);
 
   const removeSearchHistory = useCallback((query: string) => {
-    setSearchHistory((prev) => prev.filter((item) => item.toLowerCase() !== query.toLowerCase()));
+    setSearchHistoryEntries((prev) =>
+      prev.filter((item) => item.query.toLowerCase() !== query.toLowerCase())
+    );
+  }, []);
+
+  const togglePinSearchHistory = useCallback((query: string) => {
+    setSearchHistoryEntries((prev) =>
+      prev.map((item) =>
+        item.query.toLowerCase() === query.toLowerCase()
+          ? { ...item, pinned: !item.pinned }
+          : item
+      )
+    );
   }, []);
 
   const clearSearchHistory = useCallback(() => {
-    setSearchHistory([]);
+    setSearchHistoryEntries([]);
   }, []);
+
+  // Personalization updaters
+  const updatePersonalization = useCallback((partial: Partial<PersonalizationSettings>) => {
+    setPersonalization((prev) => normalizePersonalizationSettings({ ...prev, ...partial }));
+  }, []);
+
+  const updateSidebarConfig = useCallback((partial: Partial<SidebarConfig>) => {
+    setPersonalization((prev) =>
+      normalizePersonalizationSettings({
+        ...prev,
+        sidebar: { ...prev.sidebar, ...partial },
+      })
+    );
+  }, []);
+
+  const updateCategoryPreferences = useCallback((partial: Partial<CategoryPreferences>) => {
+    setPersonalization((prev) =>
+      normalizePersonalizationSettings({
+        ...prev,
+        categories: { ...prev.categories, ...partial },
+      })
+    );
+  }, []);
+
+  const updateHomepageSections = useCallback((sections: HomepageSectionConfig[]) => {
+    setPersonalization((prev) =>
+      normalizePersonalizationSettings({
+        ...prev,
+        homepageSections: sections,
+      })
+    );
+  }, []);
+
+  const resetPersonalization = useCallback(() => {
+    setPersonalization(DEFAULT_PERSONALIZATION_SETTINGS);
+  }, []);
+
+  // Playback preference updaters & Watch progress
+  const updatePlaybackPreferences = useCallback((partial: Partial<PlaybackPreferences>) => {
+    setPlaybackPreferences((prev) => normalizePlaybackPreferences({ ...prev, ...partial }));
+  }, []);
+
+  const resetPlaybackPreferences = useCallback(() => {
+    setPlaybackPreferences(DEFAULT_PLAYBACK_PREFERENCES);
+  }, []);
+
+  const toggleTheaterMode = useCallback(() => {
+    setPlaybackPreferences((prev) => ({ ...prev, theaterMode: !prev.theaterMode }));
+  }, []);
+
+  const updateWatchProgress = useCallback(
+    (videoId: string, currentTime: number, duration: number, videoObj?: Video) => {
+      if (!videoId || !Number.isFinite(currentTime) || currentTime < 0) return;
+      setWatchProgressMap((prev) => {
+        const next: Record<string, WatchProgressEntry> = {
+          ...prev,
+          [videoId]: {
+            videoId,
+            currentTime,
+            duration: Number.isFinite(duration) && duration > 0 ? duration : prev[videoId]?.duration || 0,
+            updatedAt: Date.now(),
+          },
+        };
+        // Keep last 150 progress entries to prevent unbounded storage growth
+        const keys = Object.keys(next);
+        if (keys.length > 150) {
+          keys
+            .sort((a, b) => next[a].updatedAt - next[b].updatedAt)
+            .slice(0, keys.length - 150)
+            .forEach((k) => delete next[k]);
+        }
+        return next;
+      });
+      if (videoObj) {
+        setSavedVideosMap((prev) => (prev[videoId] ? prev : { ...prev, [videoId]: videoObj }));
+      }
+    },
+    []
+  );
+
+  const clearWatchProgress = useCallback((videoId?: string) => {
+    if (!videoId) {
+      setWatchProgressMap({});
+    } else {
+      setWatchProgressMap((prev) => {
+        const next = { ...prev };
+        delete next[videoId];
+        return next;
+      });
+    }
+  }, []);
+
+  const dispatchPlayerCommand = useCallback((type: PlayerCommandType, value?: number) => {
+    const cmd: PlayerCommand = { type, value, ts: Date.now() };
+    setPlayerCommand(cmd);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('nexttube-player-command', { detail: cmd }));
+    }
+  }, []);
+
+  // Advanced Library: Folders & Playlists
+  const createFolder = useCallback((name: string, color = '#3b82f6'): PlaylistFolder => {
+    const now = Date.now();
+    const folder: PlaylistFolder = {
+      id: `fld-${now}-${Math.random().toString(36).slice(2, 6)}`,
+      name: name.trim().slice(0, 80) || 'Untitled Folder',
+      color,
+      createdAt: now,
+      updatedAt: now,
+    };
+    setPlaylistFolders((prev) => [folder, ...prev]);
+    return folder;
+  }, []);
+
+  const renameFolder = useCallback((folderId: string, name: string, color?: string) => {
+    const clean = name.trim().slice(0, 80);
+    if (!clean) return;
+    setPlaylistFolders((prev) =>
+      prev.map((f) =>
+        f.id === folderId ? { ...f, name: clean, color: color ?? f.color, updatedAt: Date.now() } : f
+      )
+    );
+  }, []);
+
+  const deleteFolder = useCallback((folderId: string) => {
+    setPlaylistFolders((prev) => prev.filter((f) => f.id !== folderId));
+    setPlaylists((prev) =>
+      prev.map((p) => (p.folderId === folderId ? { ...p, folderId: null, updatedAt: Date.now() } : p))
+    );
+  }, []);
+
+  const createPlaylist = useCallback(
+    (title: string, folderId: string | null = null, description?: string): CustomPlaylist => {
+      const now = Date.now();
+      const playlist: CustomPlaylist = {
+        id: `pl-${now}-${Math.random().toString(36).slice(2, 6)}`,
+        title: title.trim().slice(0, 120) || 'Untitled Playlist',
+        description: description?.trim().slice(0, 500) || undefined,
+        folderId,
+        videoIds: [],
+        createdAt: now,
+        updatedAt: now,
+      };
+      setPlaylists((prev) => [playlist, ...prev]);
+      return playlist;
+    },
+    []
+  );
+
+  const updatePlaylist = useCallback(
+    (
+      playlistId: string,
+      partial: Partial<Pick<CustomPlaylist, 'title' | 'description' | 'folderId'>>
+    ) => {
+      setPlaylists((prev) =>
+        prev.map((p) =>
+          p.id === playlistId
+            ? {
+                ...p,
+                ...partial,
+                title: partial.title !== undefined ? partial.title.trim().slice(0, 120) || p.title : p.title,
+                updatedAt: Date.now(),
+              }
+            : p
+        )
+      );
+    },
+    []
+  );
+
+  const deletePlaylist = useCallback((playlistId: string) => {
+    setPlaylists((prev) => prev.filter((p) => p.id !== playlistId));
+  }, []);
+
+  const addVideoToPlaylist = useCallback((playlistId: string, video: Video) => {
+    if (!playlistId || !video?.id) return;
+    setSavedVideosMap((prev) => ({ ...prev, [video.id]: video }));
+    setPlaylists((prev) =>
+      prev.map((p) => {
+        if (p.id !== playlistId) return p;
+        if (p.videoIds.includes(video.id)) return p;
+        return { ...p, videoIds: [video.id, ...p.videoIds], updatedAt: Date.now() };
+      })
+    );
+  }, []);
+
+  const removeVideoFromPlaylist = useCallback((playlistId: string, videoId: string) => {
+    setPlaylists((prev) =>
+      prev.map((p) =>
+        p.id === playlistId
+          ? { ...p, videoIds: p.videoIds.filter((id) => id !== videoId), updatedAt: Date.now() }
+          : p
+      )
+    );
+  }, []);
+
+  const deduplicateLibrary = useCallback((): number => {
+    let removed = 0;
+
+    setWatchLaterIds((prev) => {
+      const next = deduplicateListByYoutubeId(prev, savedVideosMap);
+      removed += prev.length - next.length;
+      return next;
+    });
+    setLikedVideoIds((prev) => {
+      const next = deduplicateListByYoutubeId(prev, savedVideosMap);
+      removed += prev.length - next.length;
+      return next;
+    });
+    setHistoryVideoIds((prev) => {
+      const next = deduplicateListByYoutubeId(prev, savedVideosMap);
+      removed += prev.length - next.length;
+      return next;
+    });
+    setPlaylists((prev) =>
+      prev.map((p) => {
+        const nextIds = deduplicateListByYoutubeId(p.videoIds, savedVideosMap);
+        if (nextIds.length !== p.videoIds.length) {
+          removed += p.videoIds.length - nextIds.length;
+          return { ...p, videoIds: nextIds, updatedAt: Date.now() };
+        }
+        return p;
+      })
+    );
+
+    return removed;
+  }, [savedVideosMap]);
+
+  const pruneUnusedSavedVideos = useCallback((): number => {
+    const referenced = new Set<string>([
+      ...historyVideoIds,
+      ...watchLaterIds,
+      ...likedVideoIds,
+      ...Object.keys(watchProgressMap),
+      ...playlists.flatMap((p) => p.videoIds),
+    ]);
+    if (activeVideo?.id) referenced.add(activeVideo.id);
+
+    let removedCount = 0;
+    setSavedVideosMap((prev) => {
+      const next: Record<string, Video> = {};
+      for (const [k, v] of Object.entries(prev)) {
+        if (referenced.has(k)) {
+          next[k] = v;
+        } else {
+          removedCount += 1;
+        }
+      }
+      return next;
+    });
+    return removedCount;
+  }, [historyVideoIds, watchLaterIds, likedVideoIds, watchProgressMap, playlists, activeVideo]);
 
   // Floating PiP Miniplayer states
   const [isMiniPlayerDismissed, setIsMiniPlayerDismissed] = useState<boolean>(false);
@@ -588,11 +1091,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Load and auto-update live YouTube recommendations for Home feed
   const fetchTrendingVideos = useCallback(async (isSilent = false, category?: string, forceRefresh = false) => {
     try {
-      if (!isSilent) setIsLoadingVideos(true);
+      if (!isSilent) {
+        setIsLoadingVideos(true);
+        setFeedError(null);
+      }
       const catParam = category && category !== 'All' ? `&category=${encodeURIComponent(category)}` : '';
       const refreshParam = forceRefresh ? '&refresh=true' : '';
       const res = await fetch(`/api/youtube/trending?_t=${Date.now()}${catParam}${refreshParam}`);
-      if (!res.ok) return;
+      if (!res.ok) {
+        if (!isSilent) {
+          setFeedError('Could not load videos from the discovery service. Showing cached/local content.');
+        }
+        return;
+      }
       const data = await res.json();
       if (Array.isArray(data.results) && data.results.length > 0) {
         const freshTrending: Video[] = data.results as Video[];
@@ -601,9 +1112,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           const userUploads = prev.filter((v) => v.id.startsWith('v-') || v.id.startsWith('custom-'));
           return [...userUploads, ...freshTrending];
         });
+        setFeedError(null);
       }
     } catch (e) {
       console.log('Daily trending sync notice:', e);
+      if (!isSilent) {
+        setFeedError(
+          typeof navigator !== 'undefined' && !navigator.onLine
+            ? 'You are currently offline. Saved library items remain available locally.'
+            : 'Network error while fetching videos. Check your connection and try again.'
+        );
+      }
     } finally {
       setIsLoadingVideos(false);
     }
@@ -660,10 +1179,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const searchYouTube = useCallback(async (query: string): Promise<Video[]> => {
     if (!query.trim()) return [];
     setIsLoadingVideos(true);
+    setFeedError(null);
 
     try {
       const res = await fetch(`/api/youtube/search?q=${encodeURIComponent(query.trim())}`);
-      if (!res.ok) throw new Error('Search failed');
+      if (!res.ok) throw new Error('Search service unavailable');
       const data = await res.json();
       const results: Video[] = Array.isArray(data.results) ? data.results : [];
 
@@ -679,11 +1199,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return results;
     } catch (err) {
       console.error('Failed to perform YouTube search:', err);
+      setFeedError(
+        typeof navigator !== 'undefined' && !navigator.onLine
+          ? 'Offline mode: Showing matching videos from your local library only.'
+          : 'Search service is temporarily unavailable. Showing local matches if available.'
+      );
       return [];
     } finally {
       setIsLoadingVideos(false);
     }
   }, []);
+
+  const retryCurrentFeed = useCallback(async () => {
+    setFeedError(null);
+    if (searchQuery.trim()) {
+      await searchYouTube(searchQuery.trim());
+    } else {
+      await fetchTrendingVideos(false, selectedCategory, true);
+    }
+  }, [searchQuery, searchYouTube, fetchTrendingVideos, selectedCategory]);
 
   // Effect to automatically search YouTube whenever searchQuery changes
   const lastSearchedRef = useRef<string>('');
@@ -745,15 +1279,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
   }, [selectedCategory, searchQuery]);
 
-  const signInDemoUser = () => {
-    setUser(DEFAULT_USER);
-    setIsLoginModalOpen(false);
-  };
-
-  const signOut = () => {
-    setUser(null);
-  };
-
   const toggleSidebar = () => {
     setIsSidebarOpen((prev) => !prev);
   };
@@ -803,7 +1328,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     if (found) {
       if (activeVideo?.id !== id) {
-        setPlayerCurrentTime(0);
+        const savedProgress = playbackPreferences.resumePlayback ? watchProgressMap[id] : undefined;
+        const canResume =
+          savedProgress &&
+          savedProgress.currentTime > 5 &&
+          (savedProgress.duration <= 0 || savedProgress.currentTime < savedProgress.duration - 15);
+        setPlayerCurrentTime(canResume ? Math.floor(savedProgress.currentTime) : 0);
       }
       setActiveVideo(found);
       setIsMiniPlayerDismissed(false);
@@ -1255,11 +1785,142 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
   }, [notifications]);
 
+  const exportFullBackup = useCallback((): BackupPayloadV2 => {
+    return createBackupPayload({
+      subscribedChannelIds,
+      channels,
+      likedVideoIds,
+      dislikedVideoIds,
+      watchLaterIds,
+      historyVideoIds,
+      searchHistoryEntries,
+      savedVideosMap,
+      playlists,
+      playlistFolders,
+      watchProgressMap,
+      isDarkMode,
+      sponsorBlock: sponsorBlockSettings,
+      deArrow: deArrowSettings,
+      personalization,
+      playback: playbackPreferences,
+    });
+  }, [
+    subscribedChannelIds,
+    channels,
+    likedVideoIds,
+    dislikedVideoIds,
+    watchLaterIds,
+    historyVideoIds,
+    searchHistoryEntries,
+    savedVideosMap,
+    playlists,
+    playlistFolders,
+    watchProgressMap,
+    isDarkMode,
+    sponsorBlockSettings,
+    deArrowSettings,
+    personalization,
+    playbackPreferences,
+  ]);
+
+  const importValidatedBackup = useCallback(
+    (data: Partial<BackupPayloadV2['data']>, mode: 'merge' | 'replace') => {
+      const mergeStrArr = (prev: string[], next?: string[]) => {
+        if (!next) return prev;
+        return mode === 'replace' ? next : Array.from(new Set([...next, ...prev]));
+      };
+
+      if (data.subscribedChannelIds) {
+        setSubscribedChannelIds((prev) => mergeStrArr(prev, data.subscribedChannelIds));
+      }
+      if (data.likedVideoIds) {
+        setLikedVideoIds((prev) => mergeStrArr(prev, data.likedVideoIds));
+      }
+      if (data.dislikedVideoIds) {
+        setDislikedVideoIds((prev) => mergeStrArr(prev, data.dislikedVideoIds));
+      }
+      if (data.watchLaterIds) {
+        setWatchLaterIds((prev) => mergeStrArr(prev, data.watchLaterIds));
+      }
+      if (data.historyVideoIds) {
+        setHistoryVideoIds((prev) => mergeStrArr(prev, data.historyVideoIds));
+      }
+      if (data.channels) {
+        setChannels((prev) => {
+          if (mode === 'replace') return data.channels!;
+          const map = new Map<string, Channel>();
+          prev.forEach((c) => map.set(c.id, c));
+          data.channels!.forEach((c) => map.set(c.id, c));
+          return Array.from(map.values());
+        });
+      }
+      if (data.savedVideosMap) {
+        setSavedVideosMap((prev) =>
+          mode === 'replace' ? data.savedVideosMap! : { ...prev, ...data.savedVideosMap! }
+        );
+      }
+      if (data.watchProgressMap) {
+        setWatchProgressMap((prev) =>
+          mode === 'replace' ? data.watchProgressMap! : { ...prev, ...data.watchProgressMap! }
+        );
+      }
+      if (data.playlistFolders) {
+        setPlaylistFolders((prev) => {
+          if (mode === 'replace') return data.playlistFolders!;
+          const map = new Map<string, PlaylistFolder>();
+          prev.forEach((f) => map.set(f.id, f));
+          data.playlistFolders!.forEach((f) => map.set(f.id, f));
+          return Array.from(map.values());
+        });
+      }
+      if (data.playlists) {
+        setPlaylists((prev) => {
+          if (mode === 'replace') return data.playlists!;
+          const map = new Map<string, CustomPlaylist>();
+          prev.forEach((p) => map.set(p.id, p));
+          data.playlists!.forEach((p) => map.set(p.id, p));
+          return Array.from(map.values());
+        });
+      }
+      if (data.searchHistoryEntries) {
+        setSearchHistoryEntries((prev) => {
+          if (mode === 'replace') return data.searchHistoryEntries!;
+          const map = new Map<string, SearchHistoryEntry>();
+          prev.forEach((e) => map.set(e.query.toLowerCase(), e));
+          data.searchHistoryEntries!.forEach((e) => map.set(e.query.toLowerCase(), e));
+          return Array.from(map.values()).slice(0, 40);
+        });
+      }
+      if (typeof data.isDarkMode === 'boolean') {
+        setIsDarkMode(data.isDarkMode);
+      }
+      if (data.sponsorBlock) {
+        updateSponsorBlockSettings(data.sponsorBlock);
+      }
+      if (data.deArrow) {
+        updateDeArrowSettings(data.deArrow);
+      }
+      if (data.personalization) {
+        setPersonalization(normalizePersonalizationSettings(data.personalization));
+      }
+      if (data.playback) {
+        setPlaybackPreferences(normalizePlaybackPreferences(data.playback));
+      }
+    },
+    [updateSponsorBlockSettings, updateDeArrowSettings]
+  );
+
   return (
     <AppContext.Provider
       value={{
         user,
         setUser,
+        profiles,
+        createLocalProfile,
+        updateLocalProfile,
+        switchLocalProfile,
+        deleteLocalProfile,
+        resetLocalProfile,
         signInDemoUser,
         signOut,
         isLoginModalOpen,
@@ -1298,9 +1959,48 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         searchQuery,
         setSearchQuery,
         searchHistory,
+        searchHistoryEntries,
         addSearchHistory,
         removeSearchHistory,
+        togglePinSearchHistory,
         clearSearchHistory,
+        feedError,
+        setFeedError,
+        retryCurrentFeed,
+        isOnline,
+        personalization,
+        updatePersonalization,
+        updateSidebarConfig,
+        updateCategoryPreferences,
+        updateHomepageSections,
+        resetPersonalization,
+        playbackPreferences,
+        updatePlaybackPreferences,
+        resetPlaybackPreferences,
+        toggleTheaterMode,
+        watchProgressMap,
+        updateWatchProgress,
+        clearWatchProgress,
+        playerCommand,
+        dispatchPlayerCommand,
+        isShortcutsModalOpen,
+        setIsShortcutsModalOpen,
+        playlists,
+        playlistFolders,
+        createFolder,
+        renameFolder,
+        deleteFolder,
+        createPlaylist,
+        updatePlaylist,
+        deletePlaylist,
+        addVideoToPlaylist,
+        removeVideoFromPlaylist,
+        playlistModalVideo,
+        setPlaylistModalVideo,
+        deduplicateLibrary,
+        exportFullBackup,
+        importValidatedBackup,
+        pruneUnusedSavedVideos,
         channels,
         subscribedChannelIds,
         toggleSubscribe,
@@ -1357,6 +2057,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     </AppContext.Provider>
   );
 };
+
+export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => (
+  <ProfileProvider>
+    <AppProviderInner>{children}</AppProviderInner>
+  </ProfileProvider>
+);
 
 export const useApp = () => {
   const context = useContext(AppContext);
