@@ -22,6 +22,10 @@ import {
 } from 'lucide-react';
 import Image from 'next/image';
 import { ShortsCommentsModal } from './ShortsCommentsModal';
+import {
+  isPlaceholderChannelTitle,
+  resolveAuthenticVideoOwner,
+} from '@/lib/youtube-owner';
 
 const TRENDING_QUERIES = [
   '#shorts fyp viral tiktok terbaru 2026',
@@ -58,6 +62,8 @@ export const ShortsView: React.FC = () => {
   const [doubleTapHeart, setDoubleTapHeart] = useState<{ id: string; key: number } | null>(null);
   const [progressPercentage, setProgressPercentage] = useState<number>(0);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
+  const [resolvedShortOwners, setResolvedShortOwners] = useState<Record<string, Partial<Video>>>({});
+  const fetchedShortIdsRef = useRef<Set<string>>(new Set());
 
   const isAutoFetchingRef = useRef<boolean>(false);
   const queryRotationIndexRef = useRef<number>(0);
@@ -196,6 +202,30 @@ export const ShortsView: React.FC = () => {
     }
   }, [fetchShorts, shorts.length]);
 
+  // Resolve authentic YouTube owner for the active Short (replaces generic "Trending Creator")
+  const activeShortYtId = shorts[activeIndex]?.youtubeId;
+  useEffect(() => {
+    if (!activeShortYtId || fetchedShortIdsRef.current.has(activeShortYtId)) return;
+    fetchedShortIdsRef.current.add(activeShortYtId);
+
+    let cancelled = false;
+    fetch(`/api/youtube/details?videoId=${encodeURIComponent(activeShortYtId)}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!cancelled && data?.video) {
+          setResolvedShortOwners((prev) => ({
+            ...prev,
+            [activeShortYtId]: data.video,
+          }));
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeShortYtId]);
+
   const handleRefreshShorts = async () => {
     setIsRefreshing(true);
     try {
@@ -306,9 +336,25 @@ export const ShortsView: React.FC = () => {
         >
           {shorts.map((short, index) => {
             const isActive = index === activeIndex;
+            const liveShortMeta = resolvedShortOwners[short.youtubeId];
+            const owner = resolveAuthenticVideoOwner(short, liveShortMeta);
+            const shortAvatar =
+              (liveShortMeta?.channelAvatar &&
+              !liveShortMeta.channelAvatar.includes('picsum.photos') &&
+              !liveShortMeta.channelAvatar.includes('dicebear.com')
+                ? liveShortMeta.channelAvatar
+                : short.channelAvatar) ||
+              `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(owner.channelTitle || 'YT')}`;
+            const shortHandleLabel =
+              owner.channelHandle ||
+              (isPlaceholderChannelTitle(owner.channelTitle)
+                ? owner.channelTitle
+                : `@${owner.channelTitle.toLowerCase().replace(/\s+/g, '')}`);
             const isLiked = likedVideoIds.includes(short.id);
             const isDisliked = dislikedVideoIds.includes(short.id);
-            const isSubscribed = subscribedChannelIds.includes(short.channelId);
+            const isSubscribed =
+              subscribedChannelIds.includes(owner.channelId) ||
+              subscribedChannelIds.includes(short.channelId);
 
             return (
               <div
@@ -518,40 +564,57 @@ export const ShortsView: React.FC = () => {
                     Channel Info, Subscribe Pill, Title/Hashtags, Audio Track, and Red Progress Bar
                   */}
                   <div className="absolute inset-x-0 bottom-0 z-20 pt-20 pb-3 px-3.5 sm:px-4 bg-gradient-to-t from-black/95 via-black/60 to-transparent text-white pointer-events-none">
-                    {/* Channel Row */}
-                    <div className="flex items-center gap-2.5 mb-2 pointer-events-auto">
+                    {/* Channel Row (Authentic YouTube Account) */}
+                    <div className="flex items-center gap-2 mb-2 pointer-events-auto flex-wrap">
                       <div
                         className="relative w-9 h-9 rounded-full overflow-hidden border border-white/50 shrink-0 cursor-pointer hover:opacity-90 transition-opacity shadow-md"
                         onClick={(e) => {
                           e.stopPropagation();
-                          openChannel(short.channelTitle, short.channelAvatar);
+                          openChannel(
+                            owner.channelTitle,
+                            shortAvatar,
+                            owner.channelId,
+                            owner.channelHandle
+                          );
                         }}
-                        title={`Kunjungi channel ${short.channelTitle}`}
+                        title={`Kunjungi channel ${owner.channelTitle}`}
                       >
                         {/* eslint-disable-next-line @next/next/no-img-element */}
                         <img
-                          src={short.channelAvatar}
-                          alt={short.channelTitle}
+                          src={shortAvatar}
+                          alt={owner.channelTitle}
                           className="w-full h-full object-cover"
                           referrerPolicy="no-referrer"
                           onError={(e) => {
-                            e.currentTarget.src = `https://picsum.photos/seed/${encodeURIComponent(short.channelTitle || 'creator')}/100/100`;
+                            e.currentTarget.src = `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(owner.channelTitle || 'YT')}`;
                           }}
                         />
                       </div>
 
                       <div
-                        className="flex items-center gap-1.5 min-w-0 cursor-pointer group/chan"
+                        className="flex flex-col min-w-0 cursor-pointer group/chan"
                         onClick={(e) => {
                           e.stopPropagation();
-                          openChannel(short.channelTitle, short.channelAvatar);
+                          openChannel(
+                            owner.channelTitle,
+                            shortAvatar,
+                            owner.channelId,
+                            owner.channelHandle
+                          );
                         }}
                       >
-                        <span className="font-bold text-sm text-white truncate drop-shadow-md group-hover/chan:underline">
-                          @{short.channelTitle.toLowerCase().replace(/\s+/g, '')}
-                        </span>
-                        {short.verified && (
-                          <CheckCircle2 className="w-3.5 h-3.5 text-white/90 fill-white/20 shrink-0" />
+                        <div className="flex items-center gap-1 min-w-0">
+                          <span className="font-bold text-sm text-white truncate max-w-[160px] drop-shadow-md group-hover/chan:underline">
+                            {owner.channelTitle}
+                          </span>
+                          {owner.verified && (
+                            <CheckCircle2 className="w-3.5 h-3.5 text-white/90 fill-white/20 shrink-0" />
+                          )}
+                        </div>
+                        {owner.channelHandle && (
+                          <span className="text-[11px] text-white/75 truncate max-w-[160px] leading-tight">
+                            {shortHandleLabel}
+                          </span>
                         )}
                       </div>
 
@@ -560,7 +623,7 @@ export const ShortsView: React.FC = () => {
                         id={`short-subscribe-btn-${index}`}
                         onClick={(e) => {
                           e.stopPropagation();
-                          toggleSubscribe(short.channelId);
+                          toggleSubscribe(owner.channelId);
                         }}
                         className={`ml-1 text-xs font-semibold px-3.5 py-1.5 rounded-full transition-all active:scale-95 shadow-md cursor-pointer ${
                           isSubscribed

@@ -1,15 +1,18 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { parseValidYouTubeVideoId } from '@/lib/api-security';
 
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
-  const videoId = searchParams.get('videoID') || searchParams.get('videoId');
+  const cleanId = parseValidYouTubeVideoId(
+    searchParams.get('videoID') || searchParams.get('videoId')
+  );
 
-  if (!videoId) {
-    return NextResponse.json({ error: 'Missing videoID parameter', titles: [], thumbnails: [] }, { status: 400 });
+  if (!cleanId) {
+    return NextResponse.json(
+      { error: 'Valid 11-character videoID parameter is required', titles: [], thumbnails: [] },
+      { status: 400 }
+    );
   }
-
-  // Clean video ID
-  const cleanId = videoId.replace(/^yt-/, '').trim();
 
   try {
     const controller = new AbortController();
@@ -19,7 +22,7 @@ export async function GET(req: NextRequest) {
       signal: controller.signal,
       headers: {
         'Accept': 'application/json',
-        'User-Agent': 'NextTube/2.5.0 (DeArrow-Client)',
+        'User-Agent': 'NextTube/2.6.0 (DeArrow-Client)',
       },
       next: { revalidate: 300 }, // Cache on server for 5 minutes
     });

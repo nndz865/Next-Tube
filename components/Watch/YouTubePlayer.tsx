@@ -40,6 +40,10 @@ const YT_ERROR_MESSAGES: Record<number, { title: string; detail: string }> = {
     title: 'Embedding restricted',
     detail: 'This video cannot be played in an embedded player due to uploader or regional restrictions.',
   },
+  153: {
+    title: 'Embed player verification error',
+    detail: 'YouTube rejected the embed configuration. Try retrying playback or opening the video directly.',
+  },
 };
 
 interface YouTubePlayerProps {
@@ -107,8 +111,11 @@ export const YouTubePlayer: React.FC<YouTubePlayerProps> = ({ video, settings, o
   const [showPlayOverlay, setShowPlayOverlay] = useState<boolean>(false);
   const [showSegmentsPopover, setShowSegmentsPopover] = useState<boolean>(false);
   const [playerErrorCode, setPlayerErrorCode] = useState<number | null>(null);
-  const [useStandardDomain, setUseStandardDomain] = useState<boolean>(false);
+  // Default to standard youtube.com domain (matches iframe_api origin and avoids many nocookie Code 150 errors)
+  const [useStandardDomain, setUseStandardDomain] = useState<boolean>(true);
+  const [embedMode, setEmbedMode] = useState<'standard' | 'nocookie' | 'clean'>('standard');
   const [embedAttempt, setEmbedAttempt] = useState<number>(0);
+  const autoFallbackCountRef = useRef<number>(0);
   const [hudFeedback, setHudFeedback] = useState<string | null>(null);
   const [supportsDocPiP] = useState<boolean>(
     () => typeof window !== 'undefined' && 'documentPictureInPicture' in window
@@ -120,15 +127,22 @@ export const YouTubePlayer: React.FC<YouTubePlayerProps> = ({ video, settings, o
     hudTimerRef.current = setTimeout(() => setHudFeedback(null), 1300);
   }, []);
 
-  const iframeElementId = `nexttube-yt-iframe-player-${embedAttempt}`;
+  const iframeElementId = `nexttube-yt-iframe-player-${embedMode}-${embedAttempt}`;
 
   // Static embed source that NEVER changes on tick updates, preventing iframe reload loops
   const embedSrc = React.useMemo(() => {
-    const originParam = typeof window !== 'undefined' ? `&origin=${encodeURIComponent(window.location.origin)}` : '';
-    const domain = useStandardDomain ? 'https://www.youtube.com' : 'https://www.youtube-nocookie.com';
+    const originParam =
+      embedMode !== 'clean' && typeof window !== 'undefined'
+        ? `&origin=${encodeURIComponent(window.location.origin)}`
+        : '';
+    const jsApiParam = embedMode !== 'clean' ? '&enablejsapi=1' : '';
+    const domain =
+      embedMode === 'nocookie' || (!useStandardDomain && embedMode !== 'clean')
+        ? 'https://www.youtube-nocookie.com'
+        : 'https://www.youtube.com';
     const muteParam = playbackPreferences.startMuted ? '&mute=1' : '';
-    return `${domain}/embed/${video.youtubeId}?autoplay=1&playsinline=1&enablejsapi=1&rel=0&modestbranding=1&start=${initialStartSeconds}${muteParam}${originParam}`;
-  }, [video.youtubeId, initialStartSeconds, useStandardDomain, playbackPreferences.startMuted]);
+    return `${domain}/embed/${video.youtubeId}?autoplay=1&playsinline=1${jsApiParam}&rel=0&modestbranding=1&start=${initialStartSeconds}${muteParam}${originParam}`;
+  }, [video.youtubeId, initialStartSeconds, useStandardDomain, embedMode, playbackPreferences.startMuted]);
 
   // Keep references updated for the stable poller loop
   const segmentsRef = useRef<SponsorSegment[]>([]);
@@ -318,6 +332,11 @@ export const YouTubePlayer: React.FC<YouTubePlayerProps> = ({ video, settings, o
     const targetVideoId = video.youtubeId;
     const resumeTime = Math.max(0, Math.floor(initialStartSeconds || 0));
 
+    if (embedMode === 'clean') {
+      // Clean embed mode runs without YT JS API (avoids strict origin/API Code 150/153 restrictions)
+      return;
+    }
+
     const bindYTPlayer = () => {
       if (!window.YT || !window.YT.Player) return;
 
@@ -325,7 +344,7 @@ export const YouTubePlayer: React.FC<YouTubePlayerProps> = ({ video, settings, o
       if (!iframeElem) return;
 
       // If already bound to this video & attempt
-      const bindKey = `${targetVideoId}-${embedAttempt}-${useStandardDomain}`;
+      const bindKey = `${targetVideoId}-${embedMode}-${embedAttempt}-${useStandardDomain}`;
       if (playerRef.current && loadedVideoIdRef.current === bindKey) {
         return;
       }
@@ -401,11 +420,29 @@ export const YouTubePlayer: React.FC<YouTubePlayerProps> = ({ video, settings, o
               }
             },
             onError: (event: any) => {
+              const code = typeof event?.data === 'number' ? event.data : 5;
+              // Auto-recover from transient/domain-specific Code 150/153/5 before showing blocking overlay
+              if (
+                (code === 150 || code === 153 || code === 5) &&
+                autoFallbackCountRef.current < 2
+              ) {
+                autoFallbackCountRef.current += 1;
+                loadedVideoIdRef.current = null;
+                setIsIframeLoaded(false);
+                if (autoFallbackCountRef.current === 1) {
+                  setUseStandardDomain(false);
+                  setEmbedMode('nocookie');
+                } else {
+                  setUseStandardDomain(true);
+                  setEmbedMode('clean');
+                }
+                setEmbedAttempt((prev) => prev + 1);
+                return;
+              }
               setIsIframeLoaded(true);
               setIsVideoPlaying(false);
               setGlobalIsPlaying(false);
               stopPlaybackPolling();
-              const code = typeof event?.data === 'number' ? event.data : 5;
               setPlayerErrorCode(code);
             },
           },
@@ -431,6 +468,7 @@ export const YouTubePlayer: React.FC<YouTubePlayerProps> = ({ video, settings, o
   }, [
     video,
     iframeElementId,
+    embedMode,
     embedAttempt,
     useStandardDomain,
     initialStartSeconds,
@@ -566,7 +604,15 @@ export const YouTubePlayer: React.FC<YouTubePlayerProps> = ({ video, settings, o
     setIsIframeLoaded(false);
     loadedVideoIdRef.current = null;
     if (switchDomain) {
-      setUseStandardDomain((prev) => !prev);
+      setUseStandardDomain((prev) => {
+        const next = !prev;
+        setEmbedMode(next ? 'standard' : 'nocookie');
+        return next;
+      });
+    } else {
+      autoFallbackCountRef.current = 0;
+      setUseStandardDomain(true);
+      setEmbedMode('standard');
     }
     setEmbedAttempt((prev) => prev + 1);
   };
@@ -603,11 +649,12 @@ export const YouTubePlayer: React.FC<YouTubePlayerProps> = ({ video, settings, o
     >
       {/* Fast Direct Native IFrame - Instant Load without black screen */}
       <iframe
-        key={`${video.youtubeId}-${embedAttempt}-${useStandardDomain}`}
+        key={`${video.youtubeId}-${embedMode}-${embedAttempt}-${useStandardDomain}`}
         ref={iframeRef}
         id={iframeElementId}
         src={embedSrc}
         title={video.title}
+        referrerPolicy="strict-origin-when-cross-origin"
         className="w-full h-full border-0 absolute inset-0 z-0"
         allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
         allowFullScreen

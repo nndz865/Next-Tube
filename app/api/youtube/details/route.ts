@@ -4,16 +4,22 @@ import { parseYouTubeViews } from '@/lib/youtube-views';
 import { safeFetchYouTube } from '@/lib/youtube-fetch';
 import { getVideoDetailsViaInnerTube } from '@/lib/youtube-innertube';
 import { INITIAL_VIDEOS } from '@/data/videos';
+import { parseValidYouTubeVideoId } from '@/lib/api-security';
+import {
+  buildCanonicalYouTubeChannelUrl,
+  extractChannelIdentityFromUrl,
+  isRealYouTubeChannelId,
+} from '@/lib/youtube-owner';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const rawId = searchParams.get('videoId') || searchParams.get('id') || '';
-  const videoId = rawId.replace(/^yt-/, '').replace(/^short-yt-/, '').trim();
+  const videoId = parseValidYouTubeVideoId(rawId);
 
   if (!videoId) {
-    return NextResponse.json({ error: 'Video ID is required' }, { status: 400 });
+    return NextResponse.json({ error: 'Valid 11-character videoId is required' }, { status: 400 });
   }
 
   // 1. Tier 1: InnerTube API (Fastest, highest accuracy, genuine channel avatar & real subscribers)
@@ -106,6 +112,8 @@ export async function GET(req: NextRequest) {
         let subscriberCount = '';
         let commentsCount = 0;
         let channelAvatar = '';
+        let ownerCanonicalBaseUrl = '';
+        let ownerBrowseId = '';
         let fullDescription = description || '';
 
         if (ytData) {
@@ -120,6 +128,19 @@ export async function GET(req: NextRequest) {
 
             if (node.videoOwnerRenderer) {
               const o = node.videoOwnerRenderer;
+              if (!ownerCanonicalBaseUrl) {
+                ownerCanonicalBaseUrl =
+                  o.navigationEndpoint?.browseEndpoint?.canonicalBaseUrl ||
+                  o.title?.runs?.[0]?.navigationEndpoint?.browseEndpoint?.canonicalBaseUrl ||
+                  '';
+              }
+              if (!ownerBrowseId) {
+                const bid =
+                  o.navigationEndpoint?.browseEndpoint?.browseId ||
+                  o.title?.runs?.[0]?.navigationEndpoint?.browseEndpoint?.browseId ||
+                  '';
+                if (isRealYouTubeChannelId(bid)) ownerBrowseId = bid;
+              }
               if (o.thumbnail?.thumbnails?.length) {
                 channelAvatar = o.thumbnail.thumbnails[o.thumbnail.thumbnails.length - 1]?.url || '';
               }
@@ -142,6 +163,20 @@ export async function GET(req: NextRequest) {
           scanNode(ytData);
         }
 
+        const ownerUrlIdentity = extractChannelIdentityFromUrl(
+          ownerCanonicalBaseUrl || microformat?.ownerProfileUrl
+        );
+        const finalChannelId = isRealYouTubeChannelId(channelId)
+          ? channelId
+          : ownerBrowseId || ownerUrlIdentity.channelId || channelId;
+        const channelHandle = ownerUrlIdentity.channelHandle;
+        const channelUrl =
+          buildCanonicalYouTubeChannelUrl({
+            channelUrl: ownerUrlIdentity.channelUrl,
+            channelHandle,
+            channelId: finalChannelId,
+          }) || undefined;
+
         if (likes === 0) {
           likes = Math.round(numericViews * 0.045) || 1200;
         }
@@ -158,7 +193,9 @@ export async function GET(req: NextRequest) {
               title,
               description: fullDescription || description,
               channelTitle,
-              channelId,
+              channelId: finalChannelId,
+              channelHandle,
+              channelUrl,
               channelAvatar: channelAvatar || `https://picsum.photos/seed/${encodeURIComponent(channelTitle)}/100/100`,
               subscriberCount: subscriberCount || '',
               verified: true,
@@ -188,6 +225,16 @@ export async function GET(req: NextRequest) {
   try {
     const v = await YouTube.getVideo(`https://www.youtube.com/watch?v=${videoId}`);
     if (v) {
+      const srIdentity = extractChannelIdentityFromUrl(v.channel?.url);
+      const srChannelId = v.channel?.id || srIdentity.channelId || `c-${videoId}`;
+      const srChannelHandle = srIdentity.channelHandle;
+      const srChannelUrl =
+        buildCanonicalYouTubeChannelUrl({
+          channelUrl: srIdentity.channelUrl,
+          channelHandle: srChannelHandle,
+          channelId: srChannelId,
+        }) || undefined;
+
       return NextResponse.json(
         {
           video: {
@@ -196,7 +243,9 @@ export async function GET(req: NextRequest) {
             title: v.title || 'YouTube Video',
             description: v.description || '',
             channelTitle: v.channel?.name || 'YouTube Creator',
-            channelId: v.channel?.id || `c-${videoId}`,
+            channelId: srChannelId,
+            channelHandle: srChannelHandle,
+            channelUrl: srChannelUrl,
             channelAvatar: v.channel?.icon?.url || '',
             subscriberCount: v.channel?.subscribers ? v.channel.subscribers.replace(/subscribers?/i, '').trim() : '',
             verified: Boolean(v.channel?.verified),
@@ -218,6 +267,52 @@ export async function GET(req: NextRequest) {
           },
         }
       );
+    }
+  } catch {}
+
+  // 3.5 Tier 3.5: Official YouTube oEmbed (resilient on datacenter IPs; returns real owner name & channel URL)
+  try {
+    const oembedRes = await fetch(
+      `https://www.youtube.com/oembed?url=${encodeURIComponent(
+        `https://www.youtube.com/watch?v=${videoId}`
+      )}&format=json`,
+      {
+        headers: { Accept: 'application/json' },
+        signal: AbortSignal.timeout(4000),
+      }
+    );
+    if (oembedRes.ok) {
+      const oembed = await oembedRes.json();
+      if (oembed?.author_name || oembed?.title) {
+        const identity = extractChannelIdentityFromUrl(oembed.author_url);
+        const channelId = identity.channelId || `c-${videoId}`;
+        const channelUrl =
+          buildCanonicalYouTubeChannelUrl({
+            channelUrl: identity.channelUrl,
+            channelHandle: identity.channelHandle,
+            channelId,
+          }) || undefined;
+        return NextResponse.json(
+          {
+            video: {
+              id: `yt-${videoId}`,
+              youtubeId: videoId,
+              title: oembed.title || 'YouTube Video',
+              channelTitle: oembed.author_name || 'YouTube Creator',
+              channelId,
+              channelHandle: identity.channelHandle,
+              channelUrl,
+              thumbnailUrl: oembed.thumbnail_url || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+            },
+            source: 'youtube-oembed',
+          },
+          {
+            headers: {
+              'Cache-Control': 'public, s-maxage=600, stale-while-revalidate=86400',
+            },
+          }
+        );
+      }
     }
   } catch {}
 

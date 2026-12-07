@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { CheckCircle2, Clock, Share2, MoreVertical, Play, ListPlus } from 'lucide-react';
+import { CheckCircle2, Clock, Share2, MoreVertical, Play, ListPlus, ListEnd, ListStart, Check } from 'lucide-react';
 import { Video } from '@/types';
 import { useApp } from '@/context/AppContext';
 import { useDeArrow } from '@/hooks/useDeArrow';
@@ -106,9 +106,10 @@ function formatLiveElapsedTime(elapsedSeconds: number): string {
 
 interface VideoCardProps {
   video: Video;
+  priority?: boolean;
 }
 
-export const VideoCard: React.FC<VideoCardProps> = ({ video }) => {
+const VideoCardComponent: React.FC<VideoCardProps> = ({ video, priority = false }) => {
   const {
     playVideoById,
     watchLaterIds,
@@ -120,12 +121,16 @@ export const VideoCard: React.FC<VideoCardProps> = ({ video }) => {
     openChannel,
     watchProgressMap,
     personalization,
+    queueVideoIds,
+    addToQueue,
+    playNextInQueue,
   } = useApp();
 
   const { title: displayTitle, thumbnailUrl: displayThumbnail } = useDeArrow(video);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const isWatchLater = watchLaterIds.includes(video.id);
   const isLiked = likedVideoIds.includes(video.id);
+  const isQueued = queueVideoIds.includes(video.id);
   const isCompact = personalization.density === 'compact';
   const watchProgress = watchProgressMap[video.id];
   const progressPct =
@@ -192,6 +197,7 @@ export const VideoCard: React.FC<VideoCardProps> = ({ video }) => {
           fallbackSrc={video.thumbnailUrl}
           alt={displayTitle || video.title}
           youtubeId={video.youtubeId}
+          priority={priority}
           className="group-hover:scale-105 transition-transform duration-300"
         />
 
@@ -381,6 +387,32 @@ export const VideoCard: React.FC<VideoCardProps> = ({ video }) => {
               </button>
 
               <button
+                id={`menu-queue-${video.id}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  addToQueue(video);
+                  setIsMenuOpen(false);
+                }}
+                className="w-full px-3 py-2 text-left text-xs text-gray-800 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-[#303030] flex items-center gap-2.5 cursor-pointer"
+              >
+                {isQueued ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <ListEnd className="w-3.5 h-3.5" />}
+                <span>{isQueued ? 'In Playback Queue' : 'Add to Queue'}</span>
+              </button>
+
+              <button
+                id={`menu-play-next-${video.id}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  playNextInQueue(video);
+                  setIsMenuOpen(false);
+                }}
+                className="w-full px-3 py-2 text-left text-xs text-gray-800 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-[#303030] flex items-center gap-2.5 cursor-pointer"
+              >
+                <ListStart className="w-3.5 h-3.5" />
+                <span>Play Next</span>
+              </button>
+
+              <button
                 id={`menu-playlist-${video.id}`}
                 onClick={(e) => {
                   e.stopPropagation();
@@ -412,3 +444,5 @@ export const VideoCard: React.FC<VideoCardProps> = ({ video }) => {
     </div>
   );
 };
+
+export const VideoCard = React.memo(VideoCardComponent);

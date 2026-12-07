@@ -5,6 +5,8 @@ import { isFreshAndHotVideo } from '@/lib/video-freshness';
 import { safeFetchYouTube } from '@/lib/youtube-fetch';
 import { searchViaInnerTube } from '@/lib/youtube-innertube';
 import { INITIAL_VIDEOS } from '@/data/videos';
+import { BoundedTTLCache } from '@/lib/lru-cache';
+import { parseBoundedInt, sanitizeSearchQuery } from '@/lib/api-security';
 
 // Diverse topic pools for dynamic and ever-fresh YouTube Home Feed recommendations
 const MASTER_TOPIC_POOLS: Record<string, string[]> = {
@@ -78,14 +80,14 @@ function getRandomQueries(explicitCategory?: string): { category: string; query:
   return queries;
 }
 
-// In-memory short cache to prevent redundant simultaneous requests while keeping feed fresh
-const homeCache = new Map<string, { timestamp: number; videos: any[] }>();
+// Bounded LRU cache (max 60 category/page entries, TTL 5 minutes) to prevent unbounded RAM growth
+const homeCache = new BoundedTTLCache<any[]>(60, 5 * 60 * 1000);
 
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
-  const explicitCategory = searchParams.get('category') || '';
-  const dateParam = searchParams.get('date') || '';
-  const pageParam = parseInt(searchParams.get('page') || '1', 10);
+  const explicitCategory = sanitizeSearchQuery(searchParams.get('category'), 60);
+  const dateParam = sanitizeSearchQuery(searchParams.get('date'), 20);
+  const pageParam = parseBoundedInt(searchParams.get('page'), 1, 1, 20);
   const refreshParam = searchParams.get('refresh') === 'true';
 
   const now = new Date();
@@ -95,8 +97,8 @@ export async function GET(req: NextRequest) {
   const cached = homeCache.get(cacheKey);
 
   // Return cached result if valid (cached for 5 minutes)
-  if (!refreshParam && cached && Date.now() - cached.timestamp < 5 * 60 * 1000 && cached.videos.length >= 10) {
-    const randomized = [...cached.videos].sort(() => 0.5 - Math.random());
+  if (!refreshParam && cached && cached.length >= 10) {
+    const randomized = [...cached].sort(() => 0.5 - Math.random());
     return NextResponse.json(
       {
         results: randomized,
@@ -206,10 +208,7 @@ export async function GET(req: NextRequest) {
     }
 
     if (interleaved.length > 0) {
-      homeCache.set(cacheKey, {
-        timestamp: Date.now(),
-        videos: interleaved,
-      });
+      homeCache.set(cacheKey, interleaved);
     }
 
     return NextResponse.json(
