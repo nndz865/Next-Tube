@@ -50,7 +50,9 @@ export const ChannelView: React.FC = () => {
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [isAboutModalOpen, setIsAboutModalOpen] = useState(false);
   const [channelVideos, setChannelVideos] = useState<Video[]>([]);
+  const [channelVideosContinuation, setChannelVideosContinuation] = useState<string | null>(null);
   const [isLoadingChannelVideos, setIsLoadingChannelVideos] = useState(false);
+  const [isLoadingMoreVideos, setIsLoadingMoreVideos] = useState(false);
   const [channelLiveReplays, setChannelLiveReplays] = useState<Video[]>([]);
   const [isLoadingLiveReplays, setIsLoadingLiveReplays] = useState<boolean>(false);
   const [bellState, setBellState] = useState<'all' | 'personalized' | 'none'>('all');
@@ -146,55 +148,54 @@ export const ChannelView: React.FC = () => {
     };
   }, [baseChannel, isSubscribed, updateChannelInState]);
 
-  // Filter local videos & fetch real YouTube videos for this specific channel
+  // Fetch authentic videos directly from this YouTube channel's /videos tab (with continuation pagination)
   useEffect(() => {
     let isCancelled = false;
 
     const loadChannelContent = async () => {
-      // 1. Gather all local matching videos
-      const localMatches = videos.filter(
-        (v) =>
-          (v.channelTitle && v.channelTitle.toLowerCase() === channel.title.toLowerCase()) ||
-          (v.channelId && v.channelId === channel.id) ||
-          v.title.toLowerCase().includes(channel.title.toLowerCase())
-      );
+      setIsLoadingChannelVideos(true);
+      setChannelVideosContinuation(null);
 
-      // 2. If we have fewer than 6 videos for this channel, fetch from live YouTube Search API
-      if (localMatches.length < 6) {
-        try {
-          setIsLoadingChannelVideos(true);
-          const res = await fetch(`/api/youtube/search?q=${encodeURIComponent(channel.title)}&limit=15`);
-          if (res.ok) {
-            const data = await res.json();
-            if (Array.isArray(data.results) && data.results.length > 0 && !isCancelled) {
-              const combined = [...localMatches];
-              const seen = new Set(localMatches.map((m) => m.id));
-              for (const r of data.results) {
-                if (!seen.has(r.id)) {
-                  // Ensure channel title & avatar match this channel
-                  combined.push({
-                    ...r,
-                    channelTitle: channel.title,
-                    channelAvatar: channel.avatar || r.channelAvatar,
-                  });
-                  seen.add(r.id);
-                }
-              }
-              setChannelVideos(combined);
-              return;
-            }
+      try {
+        const params = new URLSearchParams({ tab: 'videos' });
+        if (channel.id && channel.id.startsWith('UC') && channel.id.length === 24) {
+          params.set('channelId', channel.id);
+        }
+        if (channel.handle) {
+          params.set('handle', channel.handle);
+        }
+        if (channel.title) {
+          params.set('title', channel.title);
+        }
+        if (channel.avatar) {
+          params.set('avatar', channel.avatar);
+        }
+
+        const res = await fetch(`/api/youtube/channel/videos?${params.toString()}`);
+        if (res.ok) {
+          const data = await res.json();
+          if (Array.isArray(data.videos) && data.videos.length > 0 && !isCancelled) {
+            setChannelVideos(data.videos);
+            setChannelVideosContinuation(data.continuation || null);
+            return;
           }
-        } catch (e) {
-          console.warn('Channel video fetch fallback note:', e);
-        } finally {
-          if (!isCancelled) {
-            setIsLoadingChannelVideos(false);
-          }
+        }
+      } catch (e) {
+        console.warn('Authentic channel videos fetch note:', e);
+      } finally {
+        if (!isCancelled) {
+          setIsLoadingChannelVideos(false);
         }
       }
 
+      // Graceful local fallback only if remote YouTube browse is unreachable
       if (!isCancelled) {
-        setChannelVideos(localMatches.length > 0 ? localMatches : videos.slice(0, 8));
+        const localMatches = videos.filter(
+          (v) =>
+            (v.channelTitle && v.channelTitle.toLowerCase() === channel.title.toLowerCase()) ||
+            (v.channelId && v.channelId === channel.id)
+        );
+        setChannelVideos(localMatches);
       }
     };
 
@@ -203,7 +204,47 @@ export const ChannelView: React.FC = () => {
     return () => {
       isCancelled = true;
     };
-  }, [channel.title, channel.id, channel.avatar, videos]);
+  }, [channel.title, channel.id, channel.handle, channel.avatar, videos]);
+
+  const handleLoadMoreChannelVideos = async () => {
+    if (!channelVideosContinuation || isLoadingMoreVideos) return;
+    setIsLoadingMoreVideos(true);
+    try {
+      const params = new URLSearchParams({
+        tab: 'videos',
+        continuation: channelVideosContinuation,
+      });
+      if (channel.id && channel.id.startsWith('UC') && channel.id.length === 24) {
+        params.set('channelId', channel.id);
+      }
+      if (channel.handle) params.set('handle', channel.handle);
+      if (channel.title) params.set('title', channel.title);
+      if (channel.avatar) params.set('avatar', channel.avatar);
+
+      const res = await fetch(`/api/youtube/channel/videos?${params.toString()}`);
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data.videos)) {
+          setChannelVideos((prev) => {
+            const seen = new Set(prev.map((v) => v.youtubeId));
+            const merged = [...prev];
+            for (const v of data.videos as Video[]) {
+              if (!seen.has(v.youtubeId)) {
+                seen.add(v.youtubeId);
+                merged.push(v);
+              }
+            }
+            return merged;
+          });
+          setChannelVideosContinuation(data.continuation || null);
+        }
+      }
+    } catch {
+      // ignore transient network error
+    } finally {
+      setIsLoadingMoreVideos(false);
+    }
+  };
 
   // Dedicated Channel Shorts state and live fetch
   const [channelSpecificShorts, setChannelSpecificShorts] = useState<Video[]>([]);
@@ -228,28 +269,22 @@ export const ChannelView: React.FC = () => {
         return;
       }
 
-      // 2. Query live YouTube Shorts specifically for this channel handle/title
+      // Query authentic YouTube channel Shorts tab directly
       setIsLoadingShorts(true);
       try {
-        const searchQuery = `${channel.title} shorts`;
-        const res = await fetch(`/api/youtube/shorts?q=${encodeURIComponent(searchQuery)}`);
+        const params = new URLSearchParams({ tab: 'shorts' });
+        if (channel.id && channel.id.startsWith('UC') && channel.id.length === 24) {
+          params.set('channelId', channel.id);
+        }
+        if (channel.handle) params.set('handle', channel.handle);
+        if (channel.title) params.set('title', channel.title);
+        if (channel.avatar) params.set('avatar', channel.avatar);
+
+        const res = await fetch(`/api/youtube/channel/videos?${params.toString()}`);
         if (res.ok) {
           const data = await res.json();
-          if (Array.isArray(data.results) && data.results.length > 0 && !isCancelled) {
-            const formatted = data.results.map((item: Video) => ({
-              ...item,
-              channelTitle: channel.title,
-              channelAvatar: channel.avatar || item.channelAvatar,
-            }));
-            const seen = new Set(localMatchedShorts.map((s) => s.id));
-            const merged = [...localMatchedShorts];
-            for (const s of formatted) {
-              if (!seen.has(s.id)) {
-                merged.push(s);
-                seen.add(s.id);
-              }
-            }
-            setChannelSpecificShorts(merged);
+          if (Array.isArray(data.videos) && data.videos.length > 0 && !isCancelled) {
+            setChannelSpecificShorts(data.videos);
             return;
           }
         }
@@ -729,7 +764,7 @@ export const ChannelView: React.FC = () => {
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-x-4 gap-y-6">
-                  {sortedVideos.slice(0, 8).map((video) => (
+                  {sortedVideos.slice(0, 12).map((video) => (
                     <VideoCard key={video.id} video={video} />
                   ))}
                 </div>
@@ -836,17 +871,45 @@ export const ChannelView: React.FC = () => {
               </div>
 
               {/* Videos Grid */}
-              {sortedVideos.length === 0 ? (
+              {isLoadingChannelVideos && sortedVideos.length === 0 ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-x-4 gap-y-6">
+                  {Array.from({ length: 8 }).map((_, idx) => (
+                    <div key={`ch-all-skel-${idx}`} className="animate-pulse space-y-2.5">
+                      <div className="aspect-video rounded-xl bg-gray-200 dark:bg-[#242424]" />
+                      <div className="h-4 bg-gray-200 dark:bg-[#242424] rounded w-11/12" />
+                      <div className="h-3 bg-gray-200 dark:bg-[#242424] rounded w-2/3" />
+                    </div>
+                  ))}
+                </div>
+              ) : sortedVideos.length === 0 ? (
                 <div className="text-center py-16 text-gray-500">
                   <p className="text-base font-semibold">No videos found for this search</p>
                   <p className="text-xs mt-1">Try searching with different keywords</p>
                 </div>
               ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-x-4 gap-y-6">
-                  {sortedVideos.map((video) => (
-                    <VideoCard key={video.id} video={video} />
-                  ))}
-                </div>
+                <>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-x-4 gap-y-6">
+                    {sortedVideos.map((video) => (
+                      <VideoCard key={video.id} video={video} />
+                    ))}
+                  </div>
+
+                  {channelVideosContinuation && (
+                    <div className="flex justify-center mt-8">
+                      <button
+                        id="channel-load-more-videos-btn"
+                        type="button"
+                        disabled={isLoadingMoreVideos}
+                        onClick={handleLoadMoreChannelVideos}
+                        className="px-6 py-2.5 rounded-full text-xs sm:text-sm font-semibold bg-gray-100 hover:bg-gray-200 dark:bg-[#272727] dark:hover:bg-[#333] text-gray-900 dark:text-white border border-gray-200 dark:border-[#383838] transition-colors disabled:opacity-50 cursor-pointer"
+                      >
+                        {isLoadingMoreVideos
+                          ? 'Memuat lebih banyak video...'
+                          : `Muat Lebih Banyak Video (${sortedVideos.length} dimuat)`}
+                      </button>
+                    </div>
+                  )}
+                </>
               )}
             </div>
           )}

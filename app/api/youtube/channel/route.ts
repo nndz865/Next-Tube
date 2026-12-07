@@ -307,8 +307,14 @@ export async function GET(request: NextRequest) {
       joinedDateText = matchedInitial.joinedDate;
     }
 
+    const realChannelId =
+      ytData?.metadata?.channelMetadataRenderer?.externalId ||
+      c4Header?.channelId ||
+      (query.startsWith('UC') && query.length === 24 ? query : '') ||
+      (html.match(/"externalId"\s*:\s*"(UC[a-zA-Z0-9_-]{22})"/)?.[1] ?? '');
+
     const channelResult: ChannelInfoResponse = {
-      id: matchedInitial?.id || `c-${title.toLowerCase().replace(/\s+/g, '-')}`,
+      id: realChannelId || matchedInitial?.id || `c-${title.toLowerCase().replace(/\s+/g, '-')}`,
       title,
       avatar: avatar || matchedInitial?.avatar || `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(title)}&backgroundColor=e11d48,2563eb`,
       banner: banner || matchedInitial?.banner || '',

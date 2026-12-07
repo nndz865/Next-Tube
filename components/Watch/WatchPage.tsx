@@ -28,7 +28,7 @@ import {
   ArrowDown,
   Trash2,
   X,
-  ExternalLink,
+  Tv,
 } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
 import { CommentSection } from './CommentSection';
@@ -212,6 +212,19 @@ export const WatchPage: React.FC = () => {
   const isTheaterMode = playbackPreferences.theaterMode;
   const [dynamicRelated, setDynamicRelated] = useState<Video[]>([]);
   const [isLoadingRelated, setIsLoadingRelated] = useState(false);
+  const [channelVideosState, setChannelVideosState] = useState<{
+    key: string;
+    videos: Video[];
+    continuation: string | null;
+    loading: boolean;
+    loadingMore: boolean;
+  }>({
+    key: '',
+    videos: [],
+    continuation: null,
+    loading: false,
+    loadingMore: false,
+  });
   const [liveDetailsState, setLiveDetailsState] = useState<{
     forVideoId: string;
     data: Partial<Video>;
@@ -344,6 +357,122 @@ export const WatchPage: React.FC = () => {
     };
   }, [activeVideoId, channelLookupQuery]);
 
+  // Fetch ALL authentic videos belonging to the active video's real YouTube channel (with continuation pagination)
+  const resolvedChannelIdForFetch = resolvedOwner?.channelId || '';
+  const resolvedChannelHandleForFetch = resolvedOwner?.channelHandle || '';
+  const resolvedChannelTitleForFetch = resolvedOwner?.channelTitle || '';
+  const resolvedChannelAvatarForFetch =
+    (liveDetails?.channelAvatar &&
+    !liveDetails.channelAvatar.includes('picsum.photos') &&
+    !liveDetails.channelAvatar.includes('dicebear.com')
+      ? liveDetails.channelAvatar
+      : activeVideo?.channelAvatar) || '';
+
+  useEffect(() => {
+    if (!channelLookupQuery) return;
+    let cancelled = false;
+
+    const params = new URLSearchParams({ tab: 'videos' });
+    if (isRealYouTubeChannelId(resolvedChannelIdForFetch)) {
+      params.set('channelId', resolvedChannelIdForFetch);
+    }
+    if (resolvedChannelHandleForFetch) {
+      params.set('handle', resolvedChannelHandleForFetch);
+    }
+    if (resolvedChannelTitleForFetch && !isPlaceholderChannelTitle(resolvedChannelTitleForFetch)) {
+      params.set('title', resolvedChannelTitleForFetch);
+    }
+    if (resolvedChannelAvatarForFetch) {
+      params.set('avatar', resolvedChannelAvatarForFetch);
+    }
+
+    fetch(`/api/youtube/channel/videos?${params.toString()}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!cancelled && data && Array.isArray(data.videos)) {
+          setChannelVideosState({
+            key: channelLookupQuery,
+            videos: data.videos,
+            continuation: data.continuation || null,
+            loading: false,
+            loadingMore: false,
+          });
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setChannelVideosState((prev) =>
+            prev.key === channelLookupQuery ? { ...prev, loading: false } : prev
+          );
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    channelLookupQuery,
+    resolvedChannelIdForFetch,
+    resolvedChannelHandleForFetch,
+    resolvedChannelTitleForFetch,
+    resolvedChannelAvatarForFetch,
+  ]);
+
+  const handleLoadMoreChannelVideos = async () => {
+    if (
+      channelVideosState.key !== channelLookupQuery ||
+      !channelVideosState.continuation ||
+      channelVideosState.loadingMore
+    ) {
+      return;
+    }
+
+    setChannelVideosState((prev) => ({ ...prev, loadingMore: true }));
+    try {
+      const params = new URLSearchParams({
+        tab: 'videos',
+        continuation: channelVideosState.continuation,
+      });
+      if (isRealYouTubeChannelId(resolvedChannelIdForFetch)) {
+        params.set('channelId', resolvedChannelIdForFetch);
+      }
+      if (resolvedChannelHandleForFetch) {
+        params.set('handle', resolvedChannelHandleForFetch);
+      }
+      if (resolvedChannelTitleForFetch && !isPlaceholderChannelTitle(resolvedChannelTitleForFetch)) {
+        params.set('title', resolvedChannelTitleForFetch);
+      }
+      if (resolvedChannelAvatarForFetch) {
+        params.set('avatar', resolvedChannelAvatarForFetch);
+      }
+
+      const res = await fetch(`/api/youtube/channel/videos?${params.toString()}`);
+      if (!res.ok) return;
+      const data = await res.json();
+      if (Array.isArray(data.videos)) {
+        setChannelVideosState((prev) => {
+          if (prev.key !== channelLookupQuery) return prev;
+          const existingIds = new Set(prev.videos.map((v) => v.youtubeId));
+          const merged = [...prev.videos];
+          for (const v of data.videos as Video[]) {
+            if (!existingIds.has(v.youtubeId)) {
+              existingIds.add(v.youtubeId);
+              merged.push(v);
+            }
+          }
+          return {
+            ...prev,
+            videos: merged,
+            continuation: data.continuation || null,
+            loadingMore: false,
+          };
+        });
+      }
+    } catch {
+      setChannelVideosState((prev) => ({ ...prev, loadingMore: false }));
+    }
+  };
+
   const handleTopDragStart = (e: React.TouchEvent) => {
     setTouchStartY(e.touches[0].clientY);
     setDragOffsetY(0);
@@ -449,8 +578,14 @@ export const WatchPage: React.FC = () => {
   const displayChannelTitle = owner.channelTitle;
   const displayChannelId = owner.channelId;
   const displayChannelHandle = owner.channelHandle;
-  const displayChannelUrl = owner.channelUrl;
   const displayVerified = owner.verified;
+
+  const activeChannelVideos =
+    channelVideosState.key === channelLookupQuery ? channelVideosState.videos : [];
+  const activeChannelContinuation =
+    channelVideosState.key === channelLookupQuery ? channelVideosState.continuation : null;
+  const isLoadingChannelUploads =
+    Boolean(channelLookupQuery) && channelVideosState.key !== channelLookupQuery;
 
   const displayVideoTitle =
     (watchVideoTitle && !isPlaceholderVideoTitle(watchVideoTitle) ? watchVideoTitle : null) ||
@@ -673,20 +808,6 @@ export const WatchPage: React.FC = () => {
                   <span>Subscribe</span>
                 )}
               </button>
-
-              {displayChannelUrl && (
-                <a
-                  id="watch-open-youtube-channel-btn"
-                  href={displayChannelUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  title={`Buka akun YouTube asli ${displayChannelTitle}`}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-full text-xs font-semibold bg-red-50 dark:bg-red-950/30 text-red-600 dark:text-red-400 border border-red-200 dark:border-red-900/50 hover:bg-red-100 dark:hover:bg-red-950/50 transition-colors"
-                >
-                  <ExternalLink className="w-3.5 h-3.5 shrink-0" />
-                  <span>YouTube</span>
-                </a>
-              )}
             </div>
 
             {/* Action Buttons (Like, Dislike, Share, Save) */}
@@ -858,6 +979,130 @@ export const WatchPage: React.FC = () => {
               </button>
             </div>
           </Surface>
+
+          {/* All Authentic Videos from This YouTube Account */}
+          {(isLoadingChannelUploads || activeChannelVideos.length > 0) && (
+            <Surface
+              id="watch-channel-all-videos-section"
+              className="mt-5 p-4 space-y-4"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[var(--border-default)]">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <Tv className="w-4 h-4 accent-text shrink-0" />
+                  <h2 className="text-sm sm:text-base font-bold text-gray-900 dark:text-white truncate">
+                    Semua Video dari {displayChannelTitle}
+                  </h2>
+                  {activeChannelVideos.length > 0 && (
+                    <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--bg-secondary)] border border-[var(--border-default)] text-gray-600 dark:text-gray-300 shrink-0">
+                      {activeChannelVideos.length} video{activeChannelContinuation ? '+' : ''}
+                    </span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    openChannel(
+                      displayChannelTitle,
+                      displayAvatar,
+                      displayChannelId,
+                      displayChannelHandle
+                    )
+                  }
+                  className="text-xs font-semibold accent-text hover:underline cursor-pointer shrink-0"
+                >
+                  Buka Halaman Channel
+                </button>
+              </div>
+
+              {isLoadingChannelUploads ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3.5">
+                  {Array.from({ length: 6 }).map((_, idx) => (
+                    <div key={`ch-vid-skel-${idx}`} className="animate-pulse space-y-2">
+                      <div className="aspect-video rounded-xl bg-gray-200 dark:bg-[#242424]" />
+                      <div className="h-3.5 bg-gray-200 dark:bg-[#242424] rounded w-11/12" />
+                      <div className="h-3 bg-gray-200 dark:bg-[#242424] rounded w-1/2" />
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3.5">
+                    {activeChannelVideos.map((cv) => {
+                      const isCurrent = cv.youtubeId === activeVideo.youtubeId;
+                      return (
+                        <div
+                          key={`watch-ch-vid-${cv.youtubeId}`}
+                          onClick={() => playVideoById(cv.id, cv)}
+                          className={`group cursor-pointer rounded-xl overflow-hidden border transition-all flex flex-col ${
+                            isCurrent
+                              ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
+                              : 'border-[var(--border-default)] bg-[var(--bg-secondary)] hover:border-gray-400 dark:hover:border-[#444]'
+                          }`}
+                        >
+                          <div className="relative aspect-video bg-black overflow-hidden">
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img
+                              src={cv.thumbnailUrl}
+                              alt={cv.title}
+                              loading="lazy"
+                              referrerPolicy="no-referrer"
+                              className="w-full h-full object-cover group-hover:scale-103 transition-transform duration-300"
+                              onError={(e) => {
+                                e.currentTarget.src = `https://i.ytimg.com/vi/${cv.youtubeId}/hqdefault.jpg`;
+                              }}
+                            />
+                            {isCurrent && (
+                              <span className="absolute top-1.5 left-1.5 px-2 py-0.5 rounded-md text-[10px] font-bold text-white accent-bg shadow-xs">
+                                Sedang Diputar
+                              </span>
+                            )}
+                            {cv.duration && cv.duration !== '0:00' && (
+                              <span className="absolute bottom-1.5 right-1.5 px-1.5 py-0.5 rounded bg-black/80 text-white text-[10px] font-semibold">
+                                {cv.duration}
+                              </span>
+                            )}
+                          </div>
+                          <div className="p-2.5 flex-1 flex flex-col justify-between gap-1">
+                            <h3
+                              className="text-xs font-semibold text-gray-900 dark:text-gray-100 line-clamp-2 leading-snug group-hover:text-[var(--accent)] transition-colors"
+                              title={cv.title}
+                            >
+                              {cv.title}
+                            </h3>
+                            <p className="text-[11px] text-gray-500 dark:text-gray-400">
+                              {cv.views > 0 ? `${formatCompactViews(cv.views)} views • ` : ''}
+                              {cv.uploadedAt}
+                            </p>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {activeChannelContinuation && (
+                    <div className="flex justify-center pt-2">
+                      <button
+                        id="watch-load-more-channel-videos-btn"
+                        type="button"
+                        disabled={channelVideosState.loadingMore}
+                        onClick={handleLoadMoreChannelVideos}
+                        className="inline-flex items-center gap-2 px-5 py-2 rounded-full text-xs font-semibold bg-[var(--bg-secondary)] hover:bg-[var(--bg-hover)] border border-[var(--border-default)] text-gray-900 dark:text-white transition-colors disabled:opacity-50 cursor-pointer"
+                      >
+                        {channelVideosState.loadingMore ? (
+                          <>
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            <span>Memuat video lainnya...</span>
+                          </>
+                        ) : (
+                          <span>Muat Lebih Banyak Video ({displayChannelTitle})</span>
+                        )}
+                      </button>
+                    </div>
+                  )}
+                </>
+              )}
+            </Surface>
+          )}
 
           {/* Comments Section Component */}
           <CommentSection videoId={activeVideo.id} commentsCount={activeVideo.commentsCount} />

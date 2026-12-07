@@ -19,7 +19,6 @@ import {
   Flame,
   RefreshCw,
   Heart,
-  ExternalLink,
 } from 'lucide-react';
 import Image from 'next/image';
 import { ShortsCommentsModal } from './ShortsCommentsModal';
@@ -634,20 +633,6 @@ export const ShortsView: React.FC = () => {
                       >
                         {isSubscribed ? 'Disubscribe' : 'Subscribe'}
                       </button>
-
-                      {owner.channelUrl && (
-                        <a
-                          href={owner.channelUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          onClick={(e) => e.stopPropagation()}
-                          title={`Buka akun YouTube asli ${owner.channelTitle}`}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[11px] font-semibold bg-red-600/85 hover:bg-red-600 text-white backdrop-blur-md transition-colors"
-                        >
-                          <ExternalLink className="w-3 h-3" />
-                          <span>YT</span>
-                        </a>
-                      )}
                     </div>
 
                     {/* Title & Expandable Caption */}
