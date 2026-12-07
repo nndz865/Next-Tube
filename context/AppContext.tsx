@@ -37,6 +37,14 @@ import {
 } from '@/lib/preferences';
 import { deduplicateListByYoutubeId } from '@/lib/library';
 import { BackupPayloadV2, createBackupPayload } from '@/lib/backup';
+import {
+  enqueueVideo,
+  enqueuePlayNext,
+  removeFromQueue as removeQueueId,
+  moveQueueItem,
+  popNextFromQueue,
+} from '@/lib/queue';
+import { parseUrlState, buildAppUrl } from '@/lib/url-state';
 import { ProfileProvider, useProfile } from './ProfileContext';
 
 export type PlayerCommandType =
@@ -165,6 +173,21 @@ interface AppContextType {
   exportFullBackup: () => BackupPayloadV2;
   importValidatedBackup: (data: Partial<BackupPayloadV2['data']>, mode: 'merge' | 'replace') => void;
   pruneUnusedSavedVideos: () => number;
+
+  // Up Next Playback Queue
+  queueVideoIds: string[];
+  addToQueue: (video: Video) => void;
+  playNextInQueue: (video: Video) => void;
+  removeFromQueue: (videoId: string) => void;
+  reorderQueue: (fromIndex: number, toIndex: number) => void;
+  clearQueue: () => void;
+  consumeNextInQueue: () => Video | null;
+
+  // External Subscription Importer (YouTube Takeout CSV / NewPipe / FreeTube)
+  importSubscriptions: (importedChannels: Channel[]) => {
+    addedCount: number;
+    alreadySubscribedCount: number;
+  };
 
   channels: Channel[];
   subscribedChannelIds: string[];
@@ -315,6 +338,15 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
   const [playlists, setPlaylists] = useState<CustomPlaylist[]>([]);
   const [playlistFolders, setPlaylistFolders] = useState<PlaylistFolder[]>([]);
   const [playlistModalVideo, setPlaylistModalVideo] = useState<Video | null>(null);
+  const [queueVideoIds, setQueueVideoIds] = useState<string[]>([]);
+  const isHandlingPopStateRef = useRef<boolean>(false);
+  const urlInitializedRef = useRef<boolean>(false);
+
+  // Floating PiP Miniplayer states
+  const [isMiniPlayerDismissed, setIsMiniPlayerDismissed] = useState<boolean>(false);
+  const [isPlayerPlaying, setIsPlayerPlaying] = useState<boolean>(true);
+  const [playerCurrentTime, setPlayerCurrentTime] = useState<number>(0);
+  const [playerDuration, setPlayerDuration] = useState<number>(0);
   const [channels, setChannels] = useState<Channel[]>(INITIAL_CHANNELS);
   const [subscribedChannelIds, setSubscribedChannelIds] = useState<string[]>([
     'c-sebastian-tedy',
@@ -365,6 +397,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
           savedWatchProgress,
           savedPlaylists,
           savedFolders,
+          savedQueue,
         ] = await Promise.all([
           getStoredItem<string[]>('subscribedChannelIds', []),
           getStoredItem<Channel[]>('channels', INITIAL_CHANNELS),
@@ -381,6 +414,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
           getStoredItem<Record<string, WatchProgressEntry>>('watchProgressMap', {}),
           getStoredItem<CustomPlaylist[]>('playlists', []),
           getStoredItem<PlaylistFolder[]>('playlistFolders', []),
+          getStoredItem<string[]>('playbackQueueIds', []),
         ]);
 
         if (!isCancelled) {
@@ -487,29 +521,77 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
           }
           if (Array.isArray(savedPlaylists)) setPlaylists(savedPlaylists);
           if (Array.isArray(savedFolders)) setPlaylistFolders(savedFolders);
+          if (Array.isArray(savedQueue)) setQueueVideoIds(savedQueue);
 
           if (typeof window !== 'undefined') {
             setIsOnline(navigator.onLine);
             setIsSidebarOpen(
               window.innerWidth >= 1024 ? normalizedPersonalization.sidebar.defaultExpanded : false
             );
-            // Support PWA manifest shortcut URLs (e.g. /?view=trending, /?view=shorts)
-            const params = new URLSearchParams(window.location.search);
-            const requestedView = params.get('view') as PageView | null;
-            const allowedViews: PageView[] = [
-              'home',
-              'shorts',
-              'subscriptions',
-              'library',
-              'history',
-              'liked',
-              'watchLater',
-              'trending',
-              'settings',
-            ];
-            if (requestedView && allowedViews.includes(requestedView)) {
-              setCurrentView(requestedView);
+
+            // Restore deep-linked URL state (?v=, ?q=, ?channel=, ?view=, ?cat=)
+            const urlState = parseUrlState(window.location.search);
+            if (urlState.videoId) {
+              const ytId = urlState.videoId;
+              const existing =
+                (savedSavedVideos && savedSavedVideos[`yt-${ytId}`]) ||
+                INITIAL_VIDEOS.find((v) => v.youtubeId === ytId || v.id === `yt-${ytId}`);
+              const initialVid: Video = existing || {
+                id: `yt-${ytId}`,
+                youtubeId: ytId,
+                title: 'YouTube Video',
+                description: '',
+                channelTitle: 'YouTube Creator',
+                channelId: `c-${ytId}`,
+                channelAvatar: '',
+                subscriberCount: '',
+                verified: false,
+                thumbnailUrl: `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`,
+                views: 0,
+                likes: 0,
+                dislikes: 0,
+                uploadedAt: 'Recently',
+                duration: '0:00',
+                category: 'YouTube',
+                tags: [],
+                commentsCount: 0,
+              };
+              setActiveVideo(initialVid);
+              setIsMiniPlayerDismissed(false);
+              setIsPlayerPlaying(true);
+              setCurrentView('watch');
+            } else if (urlState.searchQuery) {
+              setSearchQuery(urlState.searchQuery);
+              setCurrentView('home');
+            } else if (urlState.channel) {
+              const chParam = urlState.channel;
+              const matched = mergedChannels.find(
+                (c) =>
+                  c.id.toLowerCase() === chParam.toLowerCase() ||
+                  c.title.toLowerCase() === chParam.toLowerCase() ||
+                  (c.handle && c.handle.toLowerCase() === chParam.toLowerCase())
+              );
+              const fallbackTitle = chParam.replace(/^@/, '').replace(/^c-/, '');
+              setActiveChannel(
+                matched || {
+                  id: chParam.startsWith('UC') ? chParam : `c-${fallbackTitle.toLowerCase().replace(/\s+/g, '-')}`,
+                  title: fallbackTitle,
+                  avatar: `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(fallbackTitle)}`,
+                  banner: '',
+                  handle: chParam.startsWith('@') ? chParam : `@${fallbackTitle.replace(/\s+/g, '').toLowerCase()}`,
+                  subscribers: '',
+                  verified: false,
+                  isSubscribed: subs.includes(chParam),
+                  videosCount: 0,
+                  description: '',
+                }
+              );
+              setCurrentView('channel');
+            } else {
+              if (urlState.view) setCurrentView(urlState.view);
+              if (urlState.category) setSelectedCategory(urlState.category);
             }
+            urlInitializedRef.current = true;
           }
 
           setIsHydrated(true);
@@ -601,6 +683,11 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     if (!isHydrated) return;
     setStoredItem('playlistFolders', playlistFolders);
   }, [playlistFolders, isHydrated]);
+
+  useEffect(() => {
+    if (!isHydrated) return;
+    setStoredItem('playbackQueueIds', queueVideoIds);
+  }, [queueVideoIds, isHydrated]);
 
   // Apply personalization tokens (accent color, density, reduced motion) to DOM
   useEffect(() => {
@@ -916,12 +1003,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     return removedCount;
   }, [historyVideoIds, watchLaterIds, likedVideoIds, watchProgressMap, playlists, activeVideo]);
 
-  // Floating PiP Miniplayer states
-  const [isMiniPlayerDismissed, setIsMiniPlayerDismissed] = useState<boolean>(false);
-  const [isPlayerPlaying, setIsPlayerPlaying] = useState<boolean>(true);
-  const [playerCurrentTime, setPlayerCurrentTime] = useState<number>(0);
-  const [playerDuration, setPlayerDuration] = useState<number>(0);
-
+  // Floating PiP Miniplayer actions
   const dismissMiniPlayer = useCallback(() => {
     setIsMiniPlayerDismissed(true);
   }, []);
@@ -1287,78 +1369,89 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     setIsDarkMode((prev) => !prev);
   };
 
-  const playVideoById = (id: string, fallbackVideo?: Video) => {
-    // Search in savedVideosMap, videos, shorts, searchResults, or use provided fallback
-    let found: Video | undefined = savedVideosMap[id] || videos.find((v) => v.id === id);
-    if (!found) {
-      found = shorts.find((s) => s.id === id);
-    }
-    if (!found) {
-      found = searchResults.find((v) => v.id === id);
-    }
-    if (!found && fallbackVideo && fallbackVideo.id === id) {
-      found = fallbackVideo;
-      setVideos((prev) => [fallbackVideo, ...prev]);
-    }
-
-    if (!found && id.startsWith('yt-')) {
-      const ytId = id.replace(/^yt-/, '');
-      found = {
-        id,
-        youtubeId: ytId,
-        title: 'YouTube Video',
-        description: 'Watch video seamlessly on NextTube.',
-        channelTitle: 'YouTube Creator',
-        channelId: `c-${ytId}`,
-        channelAvatar: `https://picsum.photos/seed/${ytId}/100/100`,
-        subscriberCount: '100K',
-        verified: true,
-        thumbnailUrl: `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`,
-        views: 25000,
-        likes: 1200,
-        dislikes: 10,
-        uploadedAt: 'Recently',
-        duration: '10:00',
-        category: 'YouTube',
-        tags: ['YouTube', 'Video'],
-        commentsCount: 24,
-      };
-      setVideos((prev) => [found!, ...prev]);
-    }
-
-    if (found) {
-      if (activeVideo?.id !== id) {
-        const savedProgress = playbackPreferences.resumePlayback ? watchProgressMap[id] : undefined;
-        const canResume =
-          savedProgress &&
-          savedProgress.currentTime > 5 &&
-          (savedProgress.duration <= 0 || savedProgress.currentTime < savedProgress.duration - 15);
-        setPlayerCurrentTime(canResume ? Math.floor(savedProgress.currentTime) : 0);
+  const playVideoById = useCallback(
+    (id: string, fallbackVideo?: Video) => {
+      // Search in savedVideosMap, videos, shorts, searchResults, or use provided fallback
+      let found: Video | undefined = savedVideosMap[id] || videos.find((v) => v.id === id);
+      if (!found) {
+        found = shorts.find((s) => s.id === id);
       }
-      setActiveVideo(found);
-      setIsMiniPlayerDismissed(false);
-      setIsPlayerPlaying(true);
-      setCurrentView('watch');
-      
-      // Save video object to persistent map
-      setSavedVideosMap((prev) => ({
-        ...prev,
-        [id]: found!,
-      }));
+      if (!found) {
+        found = searchResults.find((v) => v.id === id);
+      }
+      if (!found && fallbackVideo && fallbackVideo.id === id) {
+        found = fallbackVideo;
+        setVideos((prev) => [fallbackVideo, ...prev]);
+      }
 
-      // Add to history (newest first)
-      setHistoryVideoIds((prev) => {
-        const filtered = prev.filter((item) => item !== id);
-        return [id, ...filtered];
-      });
-      // Increment view count
-      setVideos((prev) =>
-        prev.map((v) => (v.id === id ? { ...v, views: v.views + 1 } : v))
-      );
-      // Scroll to top
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    }
-  };
+      if (!found && id.startsWith('yt-')) {
+        const ytId = id.replace(/^yt-/, '');
+        found = {
+          id,
+          youtubeId: ytId,
+          title: 'YouTube Video',
+          description: 'Watch video seamlessly on NextTube.',
+          channelTitle: 'YouTube Creator',
+          channelId: `c-${ytId}`,
+          channelAvatar: `https://picsum.photos/seed/${ytId}/100/100`,
+          subscriberCount: '100K',
+          verified: true,
+          thumbnailUrl: `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`,
+          views: 25000,
+          likes: 1200,
+          dislikes: 10,
+          uploadedAt: 'Recently',
+          duration: '10:00',
+          category: 'YouTube',
+          tags: ['YouTube', 'Video'],
+          commentsCount: 24,
+        };
+        setVideos((prev) => [found!, ...prev]);
+      }
+
+      if (found) {
+        if (activeVideo?.id !== id) {
+          const savedProgress = playbackPreferences.resumePlayback ? watchProgressMap[id] : undefined;
+          const canResume =
+            savedProgress &&
+            savedProgress.currentTime > 5 &&
+            (savedProgress.duration <= 0 || savedProgress.currentTime < savedProgress.duration - 15);
+          setPlayerCurrentTime(canResume ? Math.floor(savedProgress.currentTime) : 0);
+        }
+        setActiveVideo(found);
+        setIsMiniPlayerDismissed(false);
+        setIsPlayerPlaying(true);
+        setCurrentView('watch');
+
+        // Save video object to persistent map
+        setSavedVideosMap((prev) => ({
+          ...prev,
+          [id]: found!,
+        }));
+
+        // Add to history (newest first)
+        setHistoryVideoIds((prev) => {
+          const filtered = prev.filter((item) => item !== id);
+          return [id, ...filtered];
+        });
+        // Increment view count
+        setVideos((prev) =>
+          prev.map((v) => (v.id === id ? { ...v, views: v.views + 1 } : v))
+        );
+        // Scroll to top
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    },
+    [
+      savedVideosMap,
+      videos,
+      shorts,
+      searchResults,
+      activeVideo?.id,
+      playbackPreferences.resumePlayback,
+      watchProgressMap,
+    ]
+  );
 
   const playDirectYouTubeVideo = async (input: string) => {
     if (!input.trim()) return;
@@ -1910,6 +2003,166 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     [updateSponsorBlockSettings, updateDeArrowSettings]
   );
 
+  // Up Next Playback Queue actions
+  const addToQueue = useCallback((video: Video) => {
+    if (!video?.id) return;
+    setSavedVideosMap((prev) => ({ ...prev, [video.id]: video }));
+    setQueueVideoIds((prev) => enqueueVideo(prev, video.id));
+  }, []);
+
+  const playNextInQueue = useCallback((video: Video) => {
+    if (!video?.id) return;
+    setSavedVideosMap((prev) => ({ ...prev, [video.id]: video }));
+    setQueueVideoIds((prev) => enqueuePlayNext(prev, video.id));
+  }, []);
+
+  const removeFromQueue = useCallback((videoId: string) => {
+    setQueueVideoIds((prev) => removeQueueId(prev, videoId));
+  }, []);
+
+  const reorderQueue = useCallback((fromIndex: number, toIndex: number) => {
+    setQueueVideoIds((prev) => moveQueueItem(prev, fromIndex, toIndex));
+  }, []);
+
+  const clearQueue = useCallback(() => {
+    setQueueVideoIds([]);
+  }, []);
+
+  const consumeNextInQueue = useCallback((): Video | null => {
+    const { nextId, remaining } = popNextFromQueue(queueVideoIds);
+    if (!nextId) return null;
+    setQueueVideoIds(remaining);
+    const resolved =
+      savedVideosMap[nextId] ||
+      videos.find((v) => v.id === nextId) ||
+      shorts.find((s) => s.id === nextId) ||
+      searchResults.find((v) => v.id === nextId) ||
+      null;
+    if (resolved) {
+      playVideoById(resolved.id, resolved);
+      return resolved;
+    }
+    playVideoById(nextId);
+    return null;
+  }, [queueVideoIds, savedVideosMap, videos, shorts, searchResults, playVideoById]);
+
+  // External Subscription Importer (YouTube Takeout CSV, NewPipe JSON, FreeTube JSON)
+  const importSubscriptions = useCallback(
+    (importedChannels: Channel[]): { addedCount: number; alreadySubscribedCount: number } => {
+      if (!Array.isArray(importedChannels) || importedChannels.length === 0) {
+        return { addedCount: 0, alreadySubscribedCount: 0 };
+      }
+
+      const existingSubSet = new Set(subscribedChannelIds.map((id) => id.toLowerCase()));
+      const existingTitleSet = new Set(
+        channels
+          .filter((c) => existingSubSet.has(c.id.toLowerCase()))
+          .map((c) => c.title.toLowerCase())
+      );
+
+      let addedCount = 0;
+      let alreadySubscribedCount = 0;
+      const newIds: string[] = [];
+      const newChannels: Channel[] = [];
+
+      for (const ch of importedChannels) {
+        if (!ch || !ch.id) continue;
+        const idLower = ch.id.toLowerCase();
+        const titleLower = (ch.title || '').toLowerCase();
+        if (existingSubSet.has(idLower) || (titleLower && existingTitleSet.has(titleLower))) {
+          alreadySubscribedCount += 1;
+          continue;
+        }
+        existingSubSet.add(idLower);
+        if (titleLower) existingTitleSet.add(titleLower);
+        newIds.push(ch.id);
+        newChannels.push({ ...ch, isSubscribed: true });
+        addedCount += 1;
+      }
+
+      if (newIds.length > 0) {
+        setSubscribedChannelIds((prev) => Array.from(new Set([...newIds, ...prev])));
+        setChannels((prev) => {
+          const map = new Map<string, Channel>();
+          prev.forEach((c) => map.set(c.id, c));
+          newChannels.forEach((c) => {
+            const existing = map.get(c.id);
+            map.set(c.id, existing ? { ...existing, isSubscribed: true } : c);
+          });
+          return Array.from(map.values());
+        });
+      }
+
+      return { addedCount, alreadySubscribedCount };
+    },
+    [subscribedChannelIds, channels]
+  );
+
+  // Sync SPA navigation state -> Browser URL (window.history.pushState)
+  useEffect(() => {
+    if (!isHydrated || !urlInitializedRef.current || typeof window === 'undefined') return;
+    if (isHandlingPopStateRef.current) {
+      isHandlingPopStateRef.current = false;
+      return;
+    }
+
+    // Only manage query params on the main app route '/'
+    if (window.location.pathname !== '/') return;
+
+    const nextUrl = buildAppUrl({
+      currentView,
+      activeVideoYoutubeId: activeVideo?.youtubeId || activeVideo?.id,
+      searchQuery,
+      activeChannelParam: activeChannel?.handle || activeChannel?.id || activeChannel?.title,
+      selectedCategory,
+    });
+    const currentUrl = window.location.pathname + window.location.search;
+    if (nextUrl !== currentUrl) {
+      try {
+        window.history.pushState({ nexttube: true }, '', nextUrl);
+      } catch {}
+    }
+  }, [
+    isHydrated,
+    currentView,
+    activeVideo?.youtubeId,
+    activeVideo?.id,
+    searchQuery,
+    activeChannel?.handle,
+    activeChannel?.id,
+    activeChannel?.title,
+    selectedCategory,
+  ]);
+
+  // Listen for browser Back / Forward navigation (popstate)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+
+    const handlePopState = () => {
+      if (window.location.pathname !== '/') return;
+      isHandlingPopStateRef.current = true;
+
+      const urlState = parseUrlState(window.location.search);
+      if (urlState.videoId) {
+        const ytId = urlState.videoId;
+        playVideoById(`yt-${ytId}`);
+      } else if (urlState.searchQuery) {
+        setSearchQuery(urlState.searchQuery);
+        setSelectedCategory('All');
+        setCurrentView('home');
+      } else if (urlState.channel) {
+        openChannel(urlState.channel);
+      } else {
+        setSearchQuery('');
+        setSelectedCategory(urlState.category || 'All');
+        setCurrentView(urlState.view || 'home');
+      }
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, [playVideoById, openChannel]);
+
   return (
     <AppContext.Provider
       value={{
@@ -2001,6 +2254,14 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
         exportFullBackup,
         importValidatedBackup,
         pruneUnusedSavedVideos,
+        queueVideoIds,
+        addToQueue,
+        playNextInQueue,
+        removeFromQueue,
+        reorderQueue,
+        clearQueue,
+        consumeNextInQueue,
+        importSubscriptions,
         channels,
         subscribedChannelIds,
         toggleSubscribe,
