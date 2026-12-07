@@ -22,6 +22,12 @@ import {
   ListPlus,
   Gauge,
   Keyboard,
+  ListMusic,
+  ListEnd,
+  ArrowUp,
+  ArrowDown,
+  Trash2,
+  X,
 } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
 import { CommentSection } from './CommentSection';
@@ -35,15 +41,17 @@ import { PLAYBACK_RATES } from '@/lib/shortcuts';
 const RelatedVideoRow: React.FC<{
   video: Video;
   onPlay: (video: Video) => void;
+  onAddToQueue: (video: Video) => void;
+  isQueued: boolean;
   onOpenChannel: (channelTitle: string, channelAvatar: string) => void;
-}> = ({ video, onPlay, onOpenChannel }) => {
+}> = ({ video, onPlay, onAddToQueue, isQueued, onOpenChannel }) => {
   const { title: displayTitle, thumbnailUrl: displayThumbnail } = useDeArrow(video);
 
   return (
     <div
       id={`related-video-${video.id}`}
       onClick={() => onPlay(video)}
-      className="flex gap-3 group cursor-pointer p-1.5 rounded-xl hover:bg-gray-100 dark:hover:bg-[#202020] transition-colors"
+      className="flex gap-3 group cursor-pointer p-1.5 rounded-xl hover:bg-gray-100 dark:hover:bg-[#202020] transition-colors relative"
     >
       {/* Mini thumbnail */}
       <div className="relative w-40 aspect-video rounded-lg overflow-hidden bg-black shrink-0">
@@ -97,6 +105,24 @@ const RelatedVideoRow: React.FC<{
           {new Intl.NumberFormat().format(video.views)} views • {video.uploadedAt}
         </span>
       </div>
+
+      {/* Add to Queue button */}
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          onAddToQueue(video);
+        }}
+        title={isQueued ? 'Already in queue' : 'Add to queue'}
+        aria-label={isQueued ? 'Already in queue' : `Add ${video.title} to queue`}
+        className={`self-start p-1.5 rounded-lg transition-opacity cursor-pointer shrink-0 ${
+          isQueued
+            ? 'accent-text opacity-100'
+            : 'text-gray-400 hover:text-gray-900 dark:hover:text-white opacity-0 group-hover:opacity-100'
+        }`}
+      >
+        <ListEnd className="w-3.5 h-3.5" />
+      </button>
     </div>
   );
 };
@@ -163,6 +189,13 @@ export const WatchPage: React.FC = () => {
     setSearchQuery,
     addSearchHistory,
     setCurrentView,
+    savedVideosMap,
+    queueVideoIds,
+    addToQueue,
+    removeFromQueue,
+    reorderQueue,
+    clearQueue,
+    consumeNextInQueue,
   } = useApp();
 
   const { title: watchVideoTitle } = useDeArrow(activeVideo);
@@ -332,6 +365,15 @@ export const WatchPage: React.FC = () => {
     };
   }, [activeVideoId, activeYoutubeId, activeVideoTitle, activeChannelTitle]);
 
+  const queuedVideos = useMemo(() => {
+    const byId = new Map<string, Video>();
+    videos.forEach((v) => byId.set(v.id, v));
+    Object.values(savedVideosMap).forEach((v) => byId.set(v.id, v));
+    return queueVideoIds
+      .map((id) => byId.get(id))
+      .filter((v): v is Video => Boolean(v));
+  }, [queueVideoIds, videos, savedVideosMap]);
+
   if (!activeVideo) return null;
 
   const isSubscribed = subscribedChannelIds.includes(activeVideo.channelId);
@@ -370,6 +412,10 @@ export const WatchPage: React.FC = () => {
   };
 
   const handleVideoEnded = () => {
+    if (queueVideoIds.length > 0) {
+      consumeNextInQueue();
+      return;
+    }
     if (isAutoplay && relatedVideos.length > 0) {
       playVideoById(relatedVideos[0].id, relatedVideos[0]);
     }
@@ -704,8 +750,99 @@ export const WatchPage: React.FC = () => {
           <CommentSection videoId={activeVideo.id} commentsCount={activeVideo.commentsCount} />
         </div>
 
-        {/* RIGHT SIDEBAR: Up Next / Related Videos */}
-        <div className="w-full lg:w-96 shrink-0 space-y-3">
+        {/* RIGHT SIDEBAR: Playback Queue + Up Next / Related Videos */}
+        <div className="w-full lg:w-96 shrink-0 space-y-4">
+          {/* Up Next Playback Queue Panel */}
+          {queuedVideos.length > 0 && (
+            <Surface
+              id="watch-playback-queue-panel"
+              muted
+              className="p-3 space-y-2.5"
+            >
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <ListMusic className="w-4 h-4 accent-text" />
+                  <span className="text-xs font-bold text-gray-900 dark:text-white">
+                    Playback Queue ({queuedVideos.length})
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={clearQueue}
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-gray-500 hover:text-red-500 transition-colors cursor-pointer"
+                >
+                  <Trash2 className="w-3 h-3" />
+                  <span>Clear</span>
+                </button>
+              </div>
+
+              <div className="space-y-1.5 max-h-64 overflow-y-auto pr-0.5">
+                {queuedVideos.map((qVid, qIdx) => (
+                  <div
+                    key={`queue-item-${qVid.id}`}
+                    className="flex items-center gap-2 p-1.5 rounded-xl bg-[var(--bg-main)] border border-[var(--border-default)] group/q"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        removeFromQueue(qVid.id);
+                        playVideoById(qVid.id, qVid);
+                      }}
+                      className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
+                    >
+                      <div className="w-16 aspect-video rounded-md overflow-hidden bg-black shrink-0 relative">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={qVid.thumbnailUrl}
+                          alt={qVid.title}
+                          className="w-full h-full object-cover"
+                          referrerPolicy="no-referrer"
+                        />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs font-semibold text-gray-900 dark:text-white line-clamp-1">
+                          {qVid.title}
+                        </p>
+                        <p className="text-[10px] text-gray-500 dark:text-gray-400 truncate">
+                          {qVid.channelTitle}
+                        </p>
+                      </div>
+                    </button>
+
+                    <div className="flex items-center gap-0.5 shrink-0">
+                      <button
+                        type="button"
+                        disabled={qIdx === 0}
+                        onClick={() => reorderQueue(qIdx, qIdx - 1)}
+                        aria-label="Move up in queue"
+                        className="p-1 rounded text-gray-400 hover:text-gray-800 dark:hover:text-white disabled:opacity-30 cursor-pointer"
+                      >
+                        <ArrowUp className="w-3 h-3" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={qIdx === queuedVideos.length - 1}
+                        onClick={() => reorderQueue(qIdx, qIdx + 1)}
+                        aria-label="Move down in queue"
+                        className="p-1 rounded text-gray-400 hover:text-gray-800 dark:hover:text-white disabled:opacity-30 cursor-pointer"
+                      >
+                        <ArrowDown className="w-3 h-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => removeFromQueue(qVid.id)}
+                        aria-label="Remove from queue"
+                        className="p-1 rounded text-gray-400 hover:text-red-500 cursor-pointer"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </Surface>
+          )}
+
           {/* Autoplay header */}
           <div className="flex items-center justify-between px-1 pb-1">
             <span className="text-sm font-bold text-gray-900 dark:text-white">Up next</span>
@@ -741,6 +878,8 @@ export const WatchPage: React.FC = () => {
                 key={`related-${video.id}-${idx}`}
                 video={video}
                 onPlay={handlePlayRelated}
+                onAddToQueue={addToQueue}
+                isQueued={queueVideoIds.includes(video.id)}
                 onOpenChannel={(title, avatar) => openChannel(title, avatar)}
               />
             ))}

@@ -42,6 +42,11 @@ import {
   BackupValidationResult,
   validateAndParseBackup,
 } from '@/lib/backup';
+import {
+  parseExternalSubscriptions,
+  SubscriptionImportFormat,
+  SubscriptionImportResult,
+} from '@/lib/subscription-import';
 import { AccentColorId, ReducedMotionMode, SponsorCategory, UIDensity } from '@/types';
 
 type SettingsSection =
@@ -85,6 +90,12 @@ const WhatsappIcon: React.FC<{ className?: string }> = ({ className = 'w-5 h-5' 
   </svg>
 );
 
+const SUB_IMPORT_FORMAT_LABELS: Record<SubscriptionImportFormat, string> = {
+  'youtube-takeout-csv': 'YouTube Takeout (CSV)',
+  'newpipe-json': 'NewPipe (JSON)',
+  'freetube-json': 'FreeTube (JSON / DB)',
+};
+
 export const SettingsView: React.FC = () => {
   const {
     isDarkMode,
@@ -118,12 +129,14 @@ export const SettingsView: React.FC = () => {
     setIsShortcutsModalOpen,
     exportFullBackup,
     importValidatedBackup,
+    importSubscriptions,
   } = useApp();
 
   const [activeSection, setActiveSection] = useState<SettingsSection>('main');
   const [backupNotice, setBackupNotice] = useState<string | null>(null);
   const [importPreview, setImportPreview] = useState<BackupValidationResult | null>(null);
   const [importMode, setImportMode] = useState<'merge' | 'replace'>('merge');
+  const [subImportPreview, setSubImportPreview] = useState<SubscriptionImportResult | null>(null);
   const [isCheckingUpdate, setIsCheckingUpdate] = useState<boolean>(false);
   const [updateStatus, setUpdateStatus] = useState<string | null>(null);
   const [cacheCount, setCacheCount] = useState<number | null>(null);
@@ -236,6 +249,35 @@ export const SettingsView: React.FC = () => {
     setImportPreview(null);
     setBackupNotice(`Backup restored (${importMode === 'merge' ? 'Merged' : 'Replaced'}).`);
     setTimeout(() => setBackupNotice(null), 3500);
+  };
+
+  const handleSubImportFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const text = typeof reader.result === 'string' ? reader.result : '';
+      setSubImportPreview(parseExternalSubscriptions(text, file.name));
+    };
+    reader.onerror = () => {
+      setSubImportPreview({ ok: false, error: 'Failed to read subscription file.' });
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  };
+
+  const handleApplySubImport = () => {
+    if (!subImportPreview || !subImportPreview.ok) return;
+    const res = importSubscriptions(subImportPreview.channels);
+    setSubImportPreview(null);
+    setBackupNotice(
+      res.addedCount > 0
+        ? `Imported ${res.addedCount} channel subscription${res.addedCount === 1 ? '' : 's'}${
+            res.alreadySubscribedCount > 0 ? ` (${res.alreadySubscribedCount} already subscribed)` : ''
+          }.`
+        : `All ${res.alreadySubscribedCount} channels in that file are already subscribed.`
+    );
+    setTimeout(() => setBackupNotice(null), 4000);
   };
 
   const handleCheckUpdates = async () => {
@@ -1303,6 +1345,107 @@ export const SettingsView: React.FC = () => {
                           className="px-4 py-1.5 rounded-xl text-xs font-semibold text-white accent-bg cursor-pointer"
                         >
                           Restore Now
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
+
+              <label
+                id="settings-import-subscriptions-btn"
+                className="w-full flex items-center justify-between p-4 rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-default)] hover:bg-[var(--bg-hover)] text-gray-900 dark:text-white transition-colors cursor-pointer"
+              >
+                <div className="flex items-center gap-3 text-left">
+                  <Users className="w-5 h-5 text-purple-500" />
+                  <div>
+                    <p className="text-sm font-bold">Import External Subscriptions</p>
+                    <p className="text-xs text-gray-500 dark:text-gray-400">
+                      Supports YouTube Takeout (subscriptions.csv), NewPipe JSON, and FreeTube JSON/DB
+                    </p>
+                  </div>
+                </div>
+                <input
+                  type="file"
+                  accept=".csv,.json,.db,text/csv,application/json"
+                  onChange={handleSubImportFile}
+                  className="hidden"
+                />
+              </label>
+
+              {subImportPreview && (
+                <div
+                  className={`p-4 rounded-2xl border text-xs space-y-3 ${
+                    subImportPreview.ok
+                      ? 'bg-[var(--bg-secondary)] border-emerald-500/40'
+                      : 'bg-red-50 dark:bg-red-950/30 border-red-300 dark:border-red-900/50 text-red-700 dark:text-red-300'
+                  }`}
+                >
+                  {!subImportPreview.ok ? (
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-start gap-2">
+                        <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                        <div>
+                          <p className="font-bold">Subscription Import Failed</p>
+                          <p className="mt-0.5">{subImportPreview.error}</p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setSubImportPreview(null)}
+                        className="text-current opacity-70 hover:opacity-100 cursor-pointer"
+                        aria-label="Dismiss error"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="flex items-center justify-between">
+                        <div>
+                          <p className="font-bold text-gray-900 dark:text-white">
+                            {SUB_IMPORT_FORMAT_LABELS[subImportPreview.format]}
+                          </p>
+                          <p className="text-[11px] text-gray-600 dark:text-gray-300 mt-0.5">
+                            {subImportPreview.channels.length} valid channel
+                            {subImportPreview.channels.length === 1 ? '' : 's'} ready to merge
+                            {subImportPreview.skippedRows > 0
+                              ? ` • ${subImportPreview.skippedRows} skipped`
+                              : ''}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setSubImportPreview(null)}
+                          className="text-gray-400 hover:text-gray-700 dark:hover:text-white cursor-pointer"
+                          aria-label="Cancel subscription import"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {subImportPreview.channels.slice(0, 6).map((ch) => (
+                          <span
+                            key={ch.id}
+                            className="px-2 py-0.5 rounded-md bg-[var(--bg-main)] border border-[var(--border-default)] text-[11px] text-gray-700 dark:text-gray-300 max-w-[160px] truncate"
+                          >
+                            {ch.title}
+                          </span>
+                        ))}
+                        {subImportPreview.channels.length > 6 && (
+                          <span className="px-2 py-0.5 text-[11px] text-gray-500">
+                            +{subImportPreview.channels.length - 6} more
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex justify-end pt-2 border-t border-[var(--border-default)]">
+                        <button
+                          type="button"
+                          onClick={handleApplySubImport}
+                          className="px-4 py-1.5 rounded-xl text-xs font-semibold text-white accent-bg cursor-pointer"
+                        >
+                          Import {subImportPreview.channels.length} Channel
+                          {subImportPreview.channels.length === 1 ? '' : 's'}
                         </button>
                       </div>
                     </>

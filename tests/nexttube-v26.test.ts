@@ -32,6 +32,19 @@ import {
   buildSafeYouTubeChannelUrl,
   isSafeHttpUrl,
 } from '@/lib/api-security';
+import { parseUrlState, buildAppUrl } from '@/lib/url-state';
+import {
+  MAX_QUEUE_LENGTH,
+  enqueueVideo,
+  enqueuePlayNext,
+  removeFromQueue,
+  moveQueueItem,
+  popNextFromQueue,
+} from '@/lib/queue';
+import {
+  parseCsvRow,
+  parseExternalSubscriptions,
+} from '@/lib/subscription-import';
 import type { Video } from '@/types';
 
 function makeVideo(overrides: Partial<Video> = {}): Video {
@@ -400,4 +413,144 @@ test('API security validators reject malformed IDs, path traversal, and unsafe U
   assert.equal(isSafeHttpUrl('https://youtube.com/watch?v=dQw4w9WgXcQ'), true);
   assert.equal(isSafeHttpUrl('javascript:alert(1)'), false);
   assert.equal(isSafeHttpUrl('data:text/html,<script>alert(1)</script>'), false);
+});
+
+test('URL deep-link parser and builder validate parameters and preserve shareable SPA routes', () => {
+  assert.deepEqual(parseUrlState('?v=dQw4w9WgXcQ'), { videoId: 'dQw4w9WgXcQ' });
+  assert.deepEqual(parseUrlState('?v=yt-dQw4w9WgXcQ'), { videoId: 'dQw4w9WgXcQ' });
+  // Malformed video ID should be ignored cleanly
+  assert.deepEqual(parseUrlState('?v=not-valid'), {});
+
+  assert.deepEqual(parseUrlState('?q=nextjs+15'), { searchQuery: 'nextjs 15', view: 'home' });
+  assert.deepEqual(parseUrlState('?channel=%40veritasium'), {
+    channel: '@veritasium',
+    view: 'channel',
+  });
+  assert.deepEqual(parseUrlState('?view=library'), { view: 'library' });
+  assert.deepEqual(parseUrlState('?view=unknownView'), {});
+  assert.deepEqual(parseUrlState('?cat=Music'), { category: 'Music', view: 'home' });
+
+  assert.equal(buildAppUrl({ currentView: 'home', selectedCategory: 'All' }), '/');
+  assert.equal(
+    buildAppUrl({ currentView: 'watch', activeVideoYoutubeId: 'yt-dQw4w9WgXcQ' }),
+    '/?v=dQw4w9WgXcQ'
+  );
+  assert.equal(
+    buildAppUrl({ currentView: 'channel', activeChannelParam: '@fireship' }),
+    '/?channel=%40fireship'
+  );
+  assert.equal(
+    buildAppUrl({ currentView: 'home', searchQuery: 'rust async' }),
+    '/?q=rust+async'
+  );
+  assert.equal(buildAppUrl({ currentView: 'watchLater' }), '/?view=watchLater');
+  assert.equal(buildAppUrl({ currentView: 'home', selectedCategory: 'Gaming' }), '/?cat=Gaming');
+});
+
+test('Playback Queue helpers enforce deduplication, play-next priority, reorder bounds, and FIFO pop', () => {
+  let q: string[] = [];
+  q = enqueueVideo(q, 'yt-aaa11111111');
+  q = enqueueVideo(q, 'yt-bbb22222222');
+  q = enqueueVideo(q, 'yt-aaa11111111'); // duplicate ignored
+  assert.deepEqual(q, ['yt-aaa11111111', 'yt-bbb22222222']);
+
+  // Play Next promotes existing item to front without duplication
+  q = enqueuePlayNext(q, 'yt-bbb22222222');
+  assert.deepEqual(q, ['yt-bbb22222222', 'yt-aaa11111111']);
+
+  q = enqueueVideo(q, 'yt-ccc33333333');
+  q = moveQueueItem(q, 2, 0);
+  assert.deepEqual(q, ['yt-ccc33333333', 'yt-bbb22222222', 'yt-aaa11111111']);
+
+  // Out-of-bounds move returns unchanged array
+  assert.deepEqual(moveQueueItem(q, -1, 1), q);
+  assert.deepEqual(moveQueueItem(q, 0, 99), q);
+
+  q = removeFromQueue(q, 'yt-bbb22222222');
+  assert.deepEqual(q, ['yt-ccc33333333', 'yt-aaa11111111']);
+
+  const popped = popNextFromQueue(q);
+  assert.equal(popped.nextId, 'yt-ccc33333333');
+  assert.deepEqual(popped.remaining, ['yt-aaa11111111']);
+
+  assert.deepEqual(popNextFromQueue([]), { nextId: null, remaining: [] });
+
+  // Respect MAX_QUEUE_LENGTH cap
+  const full = Array.from({ length: MAX_QUEUE_LENGTH }, (_, i) => `yt-id-${i}`);
+  const afterCap = enqueueVideo(full, 'yt-extra-item');
+  assert.equal(afterCap.length, MAX_QUEUE_LENGTH);
+});
+
+test('External subscription importer parses YouTube Takeout CSV, NewPipe JSON, and FreeTube JSON/NDJSON', () => {
+  // RFC-4180 CSV row parsing with quoted comma & escaped quotes
+  assert.deepEqual(
+    parseCsvRow('UC1234567890123456789012,http://www.youtube.com/channel/UC1234567890123456789012,"Tech, ""Daily"""'),
+    ['UC1234567890123456789012', 'http://www.youtube.com/channel/UC1234567890123456789012', 'Tech, "Daily"']
+  );
+
+  // 1. YouTube Takeout CSV with UTF-8 BOM, quoted comma, duplicate & invalid row
+  const takeoutCsv = [
+    '\uFEFFChannel Id,Channel Url,Channel Title',
+    'UC_x5XG1OV2P6uZZ5FSM9Ttw,http://www.youtube.com/channel/UC_x5XG1OV2P6uZZ5FSM9Ttw,Google for Developers',
+    'UC2C_jShtL725hvbm1arSV9w,http://www.youtube.com/channel/UC2C_jShtL725hvbm1arSV9w,"CGP Grey, Official"',
+    'UC_x5XG1OV2P6uZZ5FSM9Ttw,http://www.youtube.com/channel/UC_x5XG1OV2P6uZZ5FSM9Ttw,Duplicate Row',
+    ',,',
+  ].join('\n');
+
+  const csvRes = parseExternalSubscriptions(takeoutCsv, 'subscriptions.csv');
+  assert.equal(csvRes.ok, true);
+  if (csvRes.ok) {
+    assert.equal(csvRes.format, 'youtube-takeout-csv');
+    assert.equal(csvRes.channels.length, 2);
+    assert.equal(csvRes.skippedRows, 2);
+    assert.equal(csvRes.channels[1].title, 'CGP Grey, Official');
+  }
+
+  // 2. NewPipe JSON export
+  const newpipeJson = JSON.stringify({
+    app_version: '0.27.0',
+    subscriptions: [
+      {
+        service_id: 0,
+        url: 'https://www.youtube.com/channel/UCsBjURrPoezykLs9EqgamOA',
+        name: 'Fireship',
+      },
+      {
+        service_id: 0,
+        url: 'https://www.youtube.com/@Veritasium',
+        name: 'Veritasium',
+      },
+    ],
+  });
+  const npRes = parseExternalSubscriptions(newpipeJson, 'newpipe_subscriptions.json');
+  assert.equal(npRes.ok, true);
+  if (npRes.ok) {
+    assert.equal(npRes.format, 'newpipe-json');
+    assert.equal(npRes.channels.length, 2);
+    assert.equal(npRes.channels[0].id, 'UCsBjURrPoezykLs9EqgamOA');
+    assert.equal(npRes.channels[1].id, 'c-veritasium');
+  }
+
+  // 3. FreeTube NDJSON (.db) export
+  const freetubeNdjson = [
+    JSON.stringify({
+      name: 'All Channels',
+      subscriptions: [
+        { id: 'UCBa659QWEk1AI4Tg--mrJ2A', name: 'Tom Scott' },
+        { id: 'UC6nSFpj9HTCZ5t-N3Rm3-HA', name: 'Vsauce' },
+      ],
+    }),
+  ].join('\n');
+  const ftRes = parseExternalSubscriptions(freetubeNdjson, 'profiles.db');
+  assert.equal(ftRes.ok, true);
+  if (ftRes.ok) {
+    assert.equal(ftRes.format, 'freetube-json');
+    assert.equal(ftRes.channels.length, 2);
+    assert.equal(ftRes.channels[0].title, 'Tom Scott');
+  }
+
+  // 4. Reject empty / malformed inputs
+  assert.equal(parseExternalSubscriptions('', 'empty.csv').ok, false);
+  assert.equal(parseExternalSubscriptions('{bad json', 'broken.json').ok, false);
+  assert.equal(parseExternalSubscriptions('Foo,Bar\n1,2', 'wrong.csv').ok, false);
 });

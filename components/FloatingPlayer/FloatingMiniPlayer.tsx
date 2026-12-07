@@ -14,6 +14,7 @@ import {
   Move,
   PictureInPicture2,
   Minimize2,
+  SkipForward,
 } from 'lucide-react';
 import { useDeArrow } from '@/hooks/useDeArrow';
 
@@ -41,6 +42,8 @@ export const FloatingMiniPlayer: React.FC = () => {
     playerCommand,
     playbackPreferences,
     updateWatchProgress,
+    queueVideoIds,
+    consumeNextInQueue,
   } = useApp();
 
   const { title: displayTitle } = useDeArrow(activeVideo);
@@ -282,6 +285,20 @@ export const FloatingMiniPlayer: React.FC = () => {
             >
               <RotateCw className="w-3 h-3" />
             </button>
+
+            {/* Next in Queue (when queue has upcoming videos) */}
+            {queueVideoIds.length > 0 && (
+              <button
+                id="floating-player-next-queue-btn"
+                type="button"
+                onClick={() => consumeNextInQueue()}
+                aria-label={`Play next in queue (${queueVideoIds.length} queued)`}
+                title={`Play next in queue (${queueVideoIds.length})`}
+                className="w-7 h-7 rounded-full bg-black/75 hover:bg-black/95 backdrop-blur-md text-white flex items-center justify-center border border-white/20 cursor-pointer"
+              >
+                <SkipForward className="w-3.5 h-3.5" />
+              </button>
+            )}
 
             {/* Mute / Unmute */}
             <button
