@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useDeferredValue } from 'react';
 import {
   CheckCircle2,
   Bell,
@@ -48,6 +48,7 @@ export const ChannelView: React.FC = () => {
   const [liveSort, setLiveSort] = useState<'latest' | 'popular' | 'longest'>('latest');
   const [liveFilterCategory, setLiveFilterCategory] = useState<'all' | 'stream' | 'podcast' | 'gaming'>('all');
   const [channelSearch, setChannelSearch] = useState('');
+  const deferredChannelSearch = useDeferredValue(channelSearch);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [isAboutModalOpen, setIsAboutModalOpen] = useState(false);
   const [channelVideos, setChannelVideos] = useState<Video[]>([]);
@@ -439,8 +440,8 @@ export const ChannelView: React.FC = () => {
   const sortedLiveReplays = useMemo(() => {
     let list = [...channelLiveReplays];
 
-    if (channelSearch.trim()) {
-      const q = channelSearch.toLowerCase();
+    if (deferredChannelSearch.trim()) {
+      const q = deferredChannelSearch.toLowerCase();
       list = list.filter(
         (v) =>
           v.title.toLowerCase().includes(q) ||
@@ -460,14 +461,14 @@ export const ChannelView: React.FC = () => {
       list.sort((a, b) => b.duration.localeCompare(a.duration));
     }
     return list;
-  }, [channelLiveReplays, liveSort, liveFilterCategory, channelSearch]);
+  }, [channelLiveReplays, liveSort, liveFilterCategory, deferredChannelSearch]);
 
   // Filter and sort videos
   const sortedVideos = useMemo(() => {
     let list = [...channelVideos];
 
-    if (channelSearch.trim()) {
-      const q = channelSearch.toLowerCase();
+    if (deferredChannelSearch.trim()) {
+      const q = deferredChannelSearch.toLowerCase();
       list = list.filter((v) => v.title.toLowerCase().includes(q) || (v.description && v.description.toLowerCase().includes(q)));
     }
 
@@ -477,7 +478,7 @@ export const ChannelView: React.FC = () => {
       list.reverse();
     }
     return list;
-  }, [channelVideos, videoSort, channelSearch]);
+  }, [channelVideos, videoSort, deferredChannelSearch]);
 
   const featuredVideo = sortedVideos[0] || null;
 

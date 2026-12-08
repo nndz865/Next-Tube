@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useMemo, useEffect, useCallback } from 'react';
+import React, { useState, useMemo, useEffect, useCallback, useDeferredValue } from 'react';
 import {
   FolderHeart,
   FolderPlus,
@@ -123,6 +123,7 @@ export const LibraryView: React.FC = () => {
 
   // Sorting & filtering state
   const [filterQuery, setFilterQuery] = useState('');
+  const deferredFilterQuery = useDeferredValue(filterQuery);
   const [sortBy, setSortBy] = useState<LibrarySortOption>('recent');
   const [durationFilter, setDurationFilter] = useState<DurationFilter>('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
@@ -141,11 +142,19 @@ export const LibraryView: React.FC = () => {
     ? 'grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3'
     : 'grid grid-cols-1 sm:grid-cols-2 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5';
 
+  const videosById = useMemo(() => {
+    const map = new Map<string, Video>();
+    for (const v of videos) {
+      map.set(v.id, v);
+    }
+    return map;
+  }, [videos]);
+
   const resolveVideo = useCallback(
     (id: string): Video | undefined => {
-      return savedVideosMap[id] || videos.find((v) => v.id === id);
+      return savedVideosMap[id] || videosById.get(id);
     },
-    [savedVideosMap, videos]
+    [savedVideosMap, videosById]
   );
 
   // All local library videos deduplicated by id
@@ -174,14 +183,14 @@ export const LibraryView: React.FC = () => {
   const filteredAllVideos = useMemo(
     () =>
       sortAndFilterVideos(allLibraryVideos, {
-        query: filterQuery,
+        query: deferredFilterQuery,
         sortBy,
         durationFilter,
         categoryFilter,
         watchedFilter,
         historyIds: historySet,
       }),
-    [allLibraryVideos, filterQuery, sortBy, durationFilter, categoryFilter, watchedFilter, historySet]
+    [allLibraryVideos, deferredFilterQuery, sortBy, durationFilter, categoryFilter, watchedFilter, historySet]
   );
 
   const smartCollections = useMemo(

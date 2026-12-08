@@ -15,7 +15,7 @@ function formatSeconds(secs: number): string {
   return `${m}:${s < 10 ? '0' : ''}${s}`;
 }
 
-export const ContinueWatchingShelf: React.FC = () => {
+export const ContinueWatchingShelf: React.FC = React.memo(() => {
   const { watchProgressMap, savedVideosMap, videos, playVideoById, clearWatchProgress } = useApp();
 
   const items = useMemo(() => {
@@ -54,7 +54,7 @@ export const ContinueWatchingShelf: React.FC = () => {
         </div>
       </div>
 
-      <div className="flex gap-3.5 overflow-x-auto pb-1 scrollbar-none snap-x">
+      <div className="flex gap-3.5 overflow-x-auto overscroll-x-contain pb-1 scrollbar-none snap-x scroll-smooth">
         {items.map(({ entry, video }) => {
           const pct =
             entry.duration > 0 ? Math.min(98, Math.max(4, (entry.currentTime / entry.duration) * 100)) : 20;
@@ -62,7 +62,7 @@ export const ContinueWatchingShelf: React.FC = () => {
           return (
             <div
               key={`cw-${video.id}`}
-              className="group relative w-60 sm:w-64 shrink-0 snap-start cursor-pointer"
+              className="group relative w-60 sm:w-64 shrink-0 snap-start cursor-pointer active:scale-[0.985] transition-transform duration-150"
               onClick={() => playVideoById(video.id, video)}
             >
               <div className="relative aspect-video rounded-[var(--radius-card)] overflow-hidden bg-black border border-[var(--border-default)] mb-2">
@@ -112,9 +112,11 @@ export const ContinueWatchingShelf: React.FC = () => {
       </div>
     </section>
   );
-};
+});
 
-export const ForYouShelf: React.FC = () => {
+ContinueWatchingShelf.displayName = 'ContinueWatchingShelf';
+
+export const ForYouShelf: React.FC = React.memo(() => {
   const {
     videos,
     savedVideosMap,
@@ -191,12 +193,12 @@ export const ForYouShelf: React.FC = () => {
         )}
       </div>
 
-      <div className="flex gap-3.5 overflow-x-auto pb-1 scrollbar-none snap-x">
+      <div className="flex gap-3.5 overflow-x-auto overscroll-x-contain pb-1 scrollbar-none snap-x scroll-smooth">
         {recommendation.videos.map((video) => (
           <div
             key={`foryou-${video.id}`}
             onClick={() => playVideoById(video.id, video)}
-            className="group w-60 sm:w-64 shrink-0 snap-start cursor-pointer"
+            className="group w-60 sm:w-64 shrink-0 snap-start cursor-pointer active:scale-[0.985] transition-transform duration-150"
           >
             <div className="relative aspect-video rounded-[var(--radius-card)] overflow-hidden bg-black border border-[var(--border-default)] mb-2">
               <SmoothThumbnail
@@ -227,9 +229,11 @@ export const ForYouShelf: React.FC = () => {
       </div>
     </section>
   );
-};
+});
 
-export const SubscribedHighlightsShelf: React.FC = () => {
+ForYouShelf.displayName = 'ForYouShelf';
+
+export const SubscribedHighlightsShelf: React.FC = React.memo(() => {
   const { videos, subscribedChannelIds, channels, playVideoById, setCurrentView } = useApp();
 
   const subVideos = useMemo(() => {
@@ -276,12 +280,12 @@ export const SubscribedHighlightsShelf: React.FC = () => {
         </button>
       </div>
 
-      <div className="flex gap-3.5 overflow-x-auto pb-1 scrollbar-none snap-x">
+      <div className="flex gap-3.5 overflow-x-auto overscroll-x-contain pb-1 scrollbar-none snap-x scroll-smooth">
         {subVideos.map((video) => (
           <div
             key={`sub-hi-${video.id}`}
             onClick={() => playVideoById(video.id, video)}
-            className="group w-56 sm:w-60 shrink-0 snap-start cursor-pointer"
+            className="group w-56 sm:w-60 shrink-0 snap-start cursor-pointer active:scale-[0.985] transition-transform duration-150"
           >
             <div className="relative aspect-video rounded-[var(--radius-card)] overflow-hidden bg-black border border-[var(--border-default)] mb-2">
               <SmoothThumbnail
@@ -307,4 +311,6 @@ export const SubscribedHighlightsShelf: React.FC = () => {
       </div>
     </section>
   );
-};
+});
+
+SubscribedHighlightsShelf.displayName = 'SubscribedHighlightsShelf';
