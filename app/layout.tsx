@@ -96,6 +96,12 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html className={`dark ${inter.variable}`} lang="en" suppressHydrationWarning>
       <head>
+        <link rel="preconnect" href="https://www.youtube.com" />
+        <link rel="preconnect" href="https://i.ytimg.com" />
+        <link rel="preconnect" href="https://s.ytimg.com" />
+        <link rel="dns-prefetch" href="https://www.youtube-nocookie.com" />
+        <link rel="dns-prefetch" href="https://yt3.ggpht.com" />
+        <link rel="dns-prefetch" href="https://yt3.googleusercontent.com" />
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
       </head>
       <body className="bg-(--bg-main) text-(--text-primary) antialiased min-h-screen font-sans selection:bg-(--accent) selection:text-white">

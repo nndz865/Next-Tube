@@ -546,183 +546,203 @@ export async function getVideoDetailsViaInnerTube(videoId: string): Promise<Part
 }
 
 /**
- * High-velocity search for real YouTube Shorts & TikTok VT trending via InnerTube
+ * High-velocity search for real YouTube Shorts & TikTok VT trending via InnerTube.
+ * Races ANDROID and WEB clients in parallel so the fastest valid response wins immediately.
  */
 export async function searchShortsViaInnerTube(query: string, limit = 20): Promise<any[]> {
-  for (const client of INNERTUBE_CLIENTS) {
-    try {
-      const q = query.toLowerCase().includes('short') ? query : `${query} #shorts`;
-      const res = await fetch('https://www.youtube.com/youtubei/v1/search', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'User-Agent': client.userAgent,
-          'X-YouTube-Client-Name': client.clientName === 'ANDROID' ? '3' : '1',
-          'X-YouTube-Client-Version': client.clientVersion,
-          'Accept-Language': 'id-ID,id;q=0.9,en-US;q=0.8,en;q=0.7',
-        },
-        body: JSON.stringify({
-          context: {
-            client: {
-              hl: 'id',
-              gl: 'ID',
-              clientName: client.clientName,
-              clientVersion: client.clientVersion,
-              ...(client.androidSdkVersion ? { androidSdkVersion: client.androidSdkVersion } : {}),
-            },
+  const q = query.toLowerCase().includes('short') ? query : `${query} #shorts`;
+
+  const queryClient = async (client: (typeof INNERTUBE_CLIENTS)[number]): Promise<any[]> => {
+    const res = await fetch('https://www.youtube.com/youtubei/v1/search', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'User-Agent': client.userAgent,
+        'X-YouTube-Client-Name': client.clientName === 'ANDROID' ? '3' : '1',
+        'X-YouTube-Client-Version': client.clientVersion,
+        'Accept-Language': 'id-ID,id;q=0.9,en-US;q=0.8,en;q=0.7',
+      },
+      body: JSON.stringify({
+        context: {
+          client: {
+            hl: 'id',
+            gl: 'ID',
+            clientName: client.clientName,
+            clientVersion: client.clientVersion,
+            ...(client.androidSdkVersion ? { androidSdkVersion: client.androidSdkVersion } : {}),
           },
-          query: q,
-        }),
-        signal: AbortSignal.timeout(3200),
-      });
+        },
+        query: q,
+      }),
+      signal: AbortSignal.timeout(2600),
+    });
 
-      if (!res.ok) continue;
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
 
-      const data = await res.json();
-      const results: any[] = [];
-      const seenIds = new Set<string>();
+    const data = await res.json();
+    const results: any[] = [];
+    const seenIds = new Set<string>();
 
-      function extractShort(node: any) {
-        if (!node || typeof node !== 'object' || results.length >= limit) return;
+    function extractShort(node: any) {
+      if (!node || typeof node !== 'object' || results.length >= limit) return;
 
-        // 1. shortsLockupViewModel
-        if (node.shortsLockupViewModel?.entityId) {
-          const s = node.shortsLockupViewModel;
-          const rawId = s.entityId.replace('shorts-shelf-item-', '').trim();
-          const videoId =
-            s.onTap?.innertubeCommand?.reelWatchEndpoint?.videoId ||
-            (rawId.length === 11 ? rawId : rawId.match(/[a-zA-Z0-9_-]{11}/)?.[0] || '');
+      // 1. shortsLockupViewModel
+      if (node.shortsLockupViewModel?.entityId) {
+        const s = node.shortsLockupViewModel;
+        const rawId = s.entityId.replace('shorts-shelf-item-', '').trim();
+        const videoId =
+          s.onTap?.innertubeCommand?.reelWatchEndpoint?.videoId ||
+          (rawId.length === 11 ? rawId : rawId.match(/[a-zA-Z0-9_-]{11}/)?.[0] || '');
 
-          if (videoId && !seenIds.has(videoId)) {
-            seenIds.add(videoId);
-            const accessibilityText = s.accessibilityText || '';
-            const parts = accessibilityText.split(',');
-            const title = parts[0]?.trim() || s.overlayMetadata?.primaryText?.content || 'Trending Short';
-            const numericViews = parseYouTubeViews(parts[1] || s.overlayMetadata?.secondaryText?.content || accessibilityText, null, 680000);
-            const thumbSources =
-              s.thumbnailViewModel?.image?.sources ||
-              s.thumbnail?.sources ||
-              s.onTap?.innertubeCommand?.reelWatchEndpoint?.thumbnail?.thumbnails ||
-              [];
-            const verticalThumb =
-              Array.isArray(thumbSources) && thumbSources.length > 0
-                ? thumbSources[thumbSources.length - 1]?.url
-                : `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
+        if (videoId && !seenIds.has(videoId)) {
+          seenIds.add(videoId);
+          const accessibilityText = s.accessibilityText || '';
+          const parts = accessibilityText.split(',');
+          const title = parts[0]?.trim() || s.overlayMetadata?.primaryText?.content || 'Trending Short';
+          const numericViews = parseYouTubeViews(
+            parts[1] || s.overlayMetadata?.secondaryText?.content || accessibilityText,
+            null,
+            680000
+          );
+          const thumbSources =
+            s.thumbnailViewModel?.image?.sources ||
+            s.thumbnail?.sources ||
+            s.onTap?.innertubeCommand?.reelWatchEndpoint?.thumbnail?.thumbnails ||
+            [];
+          const verticalThumb =
+            Array.isArray(thumbSources) && thumbSources.length > 0
+              ? thumbSources[thumbSources.length - 1]?.url
+              : `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
 
-            results.push({
-              id: `short-yt-${videoId}`,
-              youtubeId: videoId,
-              title,
-              description: `Trending Short: ${title}`,
-              channelTitle: 'Trending Creator',
-              channelId: `c-${videoId}`,
-              channelAvatar: `https://picsum.photos/seed/${videoId}/100/100`,
-              subscriberCount: '500K+',
-              verified: true,
-              thumbnailUrl: verticalThumb,
-              views: numericViews,
-              likes: Math.floor(numericViews * 0.08) || 45000,
-              dislikes: 15,
-              uploadedAt: 'Trending Baru',
-              duration: '0:50',
-              category: 'Shorts',
-              tags: ['Shorts', 'Viral', 'Trending', 'FYP'],
-              commentsCount: Math.floor(numericViews * 0.003) || 650,
-            });
-          }
-        }
-
-        // 2. reelItemRenderer
-        if (node.reelItemRenderer?.videoId) {
-          const r = node.reelItemRenderer;
-          const videoId = r.videoId;
-          if (videoId && !seenIds.has(videoId)) {
-            seenIds.add(videoId);
-            const title = r.headline?.simpleText || r.headline?.runs?.[0]?.text || 'Trending Short';
-            const channelName = r.ownerText?.runs?.[0]?.text || r.ownerText?.simpleText || 'Kreator YouTube';
-            const numericViews = parseYouTubeViews(r.viewCountText, null, 550000);
-
-            results.push({
-              id: `short-yt-${videoId}`,
-              youtubeId: videoId,
-              title,
-              description: `YouTube Short: ${title}`,
-              channelTitle: channelName,
-              channelId: `c-${videoId}`,
-              channelAvatar: `https://picsum.photos/seed/${encodeURIComponent(channelName || videoId)}/100/100`,
-              subscriberCount: '350K+',
-              verified: true,
-              thumbnailUrl: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
-              views: numericViews,
-              likes: Math.floor(numericViews * 0.07) || 38000,
-              dislikes: 12,
-              uploadedAt: 'Trending Baru',
-              duration: '0:45',
-              category: 'Shorts',
-              tags: ['Shorts', 'Viral', 'Trending', 'FYP'],
-              commentsCount: Math.floor(numericViews * 0.002) || 420,
-            });
-          }
-        }
-
-        // 3. videoRenderer
-        if (node.videoRenderer?.videoId) {
-          const v = node.videoRenderer;
-          const videoId = v.videoId;
-          const title = v.title?.runs?.[0]?.text || v.title?.simpleText || '';
-          const duration = v.lengthText?.simpleText || '';
-          const isShort = duration.startsWith('0:') || duration === '1:00' || title.toLowerCase().includes('#short') || duration === '';
-
-          if (videoId && isShort && !seenIds.has(videoId)) {
-            seenIds.add(videoId);
-            const numericViews = parseYouTubeViews(v.viewCountText, v.shortViewCountText, 450000);
-            const channelName =
-              v.ownerText?.runs?.[0]?.text ||
-              v.shortBylineText?.runs?.[0]?.text ||
-              'YouTube Creator';
-            const channelAvatar =
-              v.channelThumbnailSupportedRenderers?.channelThumbnailWithLinkRenderer?.thumbnail?.thumbnails?.[0]?.url ||
-              `https://picsum.photos/seed/${encodeURIComponent(channelName)}/100/100`;
-
-            results.push({
-              id: `short-yt-${videoId}`,
-              youtubeId: videoId,
-              title,
-              description: `YouTube Short: ${title}`,
-              channelTitle: channelName,
-              channelId: `c-${videoId}`,
-              channelAvatar,
-              subscriberCount: '400K+',
-              verified: Boolean(v.ownerBadges?.length),
-              thumbnailUrl: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
-              views: numericViews,
-              likes: Math.floor(numericViews * 0.08) || 32000,
-              dislikes: 10,
-              uploadedAt: v.publishedTimeText?.simpleText || 'Trending Baru',
-              duration: duration || '0:50',
-              category: 'Shorts',
-              tags: ['Shorts', 'Viral', 'Trending', 'FYP'],
-              commentsCount: Math.floor(numericViews * 0.003) || 310,
-            });
-          }
-        }
-
-        for (const k of Object.keys(node)) {
-          extractShort(node[k]);
+          results.push({
+            id: `short-yt-${videoId}`,
+            youtubeId: videoId,
+            title,
+            description: `Trending Short: ${title}`,
+            channelTitle: 'Trending Creator',
+            channelId: `c-${videoId}`,
+            channelAvatar: `https://picsum.photos/seed/${videoId}/100/100`,
+            subscriberCount: '500K+',
+            verified: true,
+            thumbnailUrl: verticalThumb,
+            views: numericViews,
+            likes: Math.floor(numericViews * 0.08) || 45000,
+            dislikes: 15,
+            uploadedAt: 'Trending Baru',
+            duration: '0:50',
+            category: 'Shorts',
+            tags: ['Shorts', 'Viral', 'Trending', 'FYP'],
+            commentsCount: Math.floor(numericViews * 0.003) || 650,
+          });
         }
       }
 
-      extractShort(data);
+      // 2. reelItemRenderer
+      if (node.reelItemRenderer?.videoId) {
+        const r = node.reelItemRenderer;
+        const videoId = r.videoId;
+        if (videoId && !seenIds.has(videoId)) {
+          seenIds.add(videoId);
+          const title = r.headline?.simpleText || r.headline?.runs?.[0]?.text || 'Trending Short';
+          const channelName = r.ownerText?.runs?.[0]?.text || r.ownerText?.simpleText || 'Kreator YouTube';
+          const numericViews = parseYouTubeViews(r.viewCountText, null, 550000);
 
-      if (results.length >= 4) {
-        return results;
+          results.push({
+            id: `short-yt-${videoId}`,
+            youtubeId: videoId,
+            title,
+            description: `YouTube Short: ${title}`,
+            channelTitle: channelName,
+            channelId: `c-${videoId}`,
+            channelAvatar: `https://picsum.photos/seed/${encodeURIComponent(channelName || videoId)}/100/100`,
+            subscriberCount: '350K+',
+            verified: true,
+            thumbnailUrl: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+            views: numericViews,
+            likes: Math.floor(numericViews * 0.07) || 38000,
+            dislikes: 12,
+            uploadedAt: 'Trending Baru',
+            duration: '0:45',
+            category: 'Shorts',
+            tags: ['Shorts', 'Viral', 'Trending', 'FYP'],
+            commentsCount: Math.floor(numericViews * 0.002) || 420,
+          });
+        }
       }
+
+      // 3. videoRenderer
+      if (node.videoRenderer?.videoId) {
+        const v = node.videoRenderer;
+        const videoId = v.videoId;
+        const title = v.title?.runs?.[0]?.text || v.title?.simpleText || '';
+        const duration = v.lengthText?.simpleText || '';
+        const isShort =
+          duration.startsWith('0:') ||
+          duration === '1:00' ||
+          title.toLowerCase().includes('#short') ||
+          duration === '';
+
+        if (videoId && isShort && !seenIds.has(videoId)) {
+          seenIds.add(videoId);
+          const numericViews = parseYouTubeViews(v.viewCountText, v.shortViewCountText, 450000);
+          const channelName =
+            v.ownerText?.runs?.[0]?.text ||
+            v.shortBylineText?.runs?.[0]?.text ||
+            'YouTube Creator';
+          const channelAvatar =
+            v.channelThumbnailSupportedRenderers?.channelThumbnailWithLinkRenderer?.thumbnail?.thumbnails?.[0]?.url ||
+            `https://picsum.photos/seed/${encodeURIComponent(channelName)}/100/100`;
+
+          results.push({
+            id: `short-yt-${videoId}`,
+            youtubeId: videoId,
+            title,
+            description: `YouTube Short: ${title}`,
+            channelTitle: channelName,
+            channelId: `c-${videoId}`,
+            channelAvatar,
+            subscriberCount: '400K+',
+            verified: Boolean(v.ownerBadges?.length),
+            thumbnailUrl: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+            views: numericViews,
+            likes: Math.floor(numericViews * 0.08) || 32000,
+            dislikes: 10,
+            uploadedAt: v.publishedTimeText?.simpleText || 'Trending Baru',
+            duration: duration || '0:50',
+            category: 'Shorts',
+            tags: ['Shorts', 'Viral', 'Trending', 'FYP'],
+            commentsCount: Math.floor(numericViews * 0.003) || 310,
+          });
+        }
+      }
+
+      for (const k of Object.keys(node)) {
+        extractShort(node[k]);
+      }
+    }
+
+    extractShort(data);
+
+    if (results.length >= 4) {
+      return results;
+    }
+    throw new Error('Insufficient shorts results');
+  };
+
+  try {
+    // Race ANDROID and WEB in parallel for minimum tail latency
+    return await Promise.any([
+      queryClient(INNERTUBE_CLIENTS[0]),
+      queryClient(INNERTUBE_CLIENTS[1]),
+    ]);
+  } catch {
+    // Fallback to TV_HTML5_EMBEDDED only if both primary clients failed
+    try {
+      return await queryClient(INNERTUBE_CLIENTS[2]);
     } catch {
-      // Continue to next client
+      return [];
     }
   }
-
-  return [];
 }
 
 /**

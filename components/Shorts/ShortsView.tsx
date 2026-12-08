@@ -64,25 +64,39 @@ export const ShortsView: React.FC = () => {
   const [progressPercentage, setProgressPercentage] = useState<number>(0);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [reloadAttempt, setReloadAttempt] = useState<number>(0);
-  const [loadedIframeKey, setLoadedIframeKey] = useState<string>('');
+  const [readyIframes, setReadyIframes] = useState<Record<string, boolean>>({});
   const [resolvedShortOwners, setResolvedShortOwners] = useState<Record<string, Partial<Video>>>({});
   const fetchedShortIdsRef = useRef<Set<string>>(new Set());
-  const activeIframeRef = useRef<HTMLIFrameElement | null>(null);
+  // 3-slot warm iframe pool (prev, active, next) for instant swipe playback
+  const iframeRefsMap = useRef<Record<number, HTMLIFrameElement | null>>({});
+  const activeIndexRef = useRef<number>(activeIndex);
   const isMutedRef = useRef<boolean>(isMuted);
+
+  useEffect(() => {
+    activeIndexRef.current = activeIndex;
+  }, [activeIndex]);
+
   useEffect(() => {
     isMutedRef.current = isMuted;
   }, [isMuted]);
 
-  const sendShortPlayerCommand = useCallback(
-    (func: 'playVideo' | 'pauseVideo' | 'mute' | 'unMute') => {
+  const sendCommandToIframe = useCallback(
+    (iframe: HTMLIFrameElement | null | undefined, func: 'playVideo' | 'pauseVideo' | 'mute' | 'unMute') => {
       try {
-        activeIframeRef.current?.contentWindow?.postMessage(
+        iframe?.contentWindow?.postMessage(
           JSON.stringify({ event: 'command', func, args: [] }),
           '*'
         );
       } catch {}
     },
     []
+  );
+
+  const sendShortPlayerCommand = useCallback(
+    (func: 'playVideo' | 'pauseVideo' | 'mute' | 'unMute') => {
+      sendCommandToIframe(iframeRefsMap.current[activeIndexRef.current], func);
+    },
+    [sendCommandToIframe]
   );
 
   // Sync mute state via postMessage WITHOUT reloading the Shorts iframe
@@ -104,6 +118,40 @@ export const ShortsView: React.FC = () => {
       return next;
     });
   }, [sendShortPlayerCommand]);
+
+  // Immediately play the active pre-warmed iframe and pause all neighbors on swipe
+  useEffect(() => {
+    const entries = Object.entries(iframeRefsMap.current);
+    for (const [idxStr, frame] of entries) {
+      const idx = Number(idxStr);
+      if (idx === activeIndex) {
+        sendCommandToIframe(frame, isMutedRef.current ? 'mute' : 'unMute');
+        sendCommandToIframe(frame, 'playVideo');
+      } else {
+        sendCommandToIframe(frame, 'pauseVideo');
+        sendCommandToIframe(frame, 'mute');
+      }
+    }
+
+    // Retry play command shortly after swipe in case the warm iframe was still initializing
+    const activeShort = shorts[activeIndex];
+    const activeFrameKey = activeShort ? `${activeShort.youtubeId}-${reloadAttempt}` : '';
+    const t1 = setTimeout(() => {
+      const f = iframeRefsMap.current[activeIndex];
+      sendCommandToIframe(f, isMutedRef.current ? 'mute' : 'unMute');
+      sendCommandToIframe(f, 'playVideo');
+    }, 180);
+    const t2 = setTimeout(() => {
+      if (activeFrameKey) {
+        setReadyIframes((prev) => (prev[activeFrameKey] ? prev : { ...prev, [activeFrameKey]: true }));
+      }
+    }, 650);
+
+    return () => {
+      clearTimeout(t1);
+      clearTimeout(t2);
+    };
+  }, [activeIndex, reloadAttempt, shorts, sendCommandToIframe]);
 
   const isAutoFetchingRef = useRef<boolean>(false);
   const queryRotationIndexRef = useRef<number>(0);
@@ -143,7 +191,7 @@ export const ShortsView: React.FC = () => {
     const observer = new IntersectionObserver(
       (entries) => {
         entries.forEach((entry) => {
-          if (entry.isIntersecting && entry.intersectionRatio >= 0.6) {
+          if (entry.isIntersecting && entry.intersectionRatio >= 0.5) {
             const index = Number(entry.target.getAttribute('data-index'));
             if (!isNaN(index)) {
               setActiveIndex(index);
@@ -154,7 +202,7 @@ export const ShortsView: React.FC = () => {
       },
       {
         root: container,
-        threshold: 0.6,
+        threshold: 0.5,
       }
     );
 
@@ -242,29 +290,35 @@ export const ShortsView: React.FC = () => {
     }
   }, [fetchShorts, shorts.length]);
 
-  // Resolve authentic YouTube owner for the active Short (replaces generic "Trending Creator")
+  // Resolve authentic YouTube owner for the active Short AND prefetch the next Short in background
   const activeShortYtId = shorts[activeIndex]?.youtubeId;
+  const nextShortYtId = shorts[activeIndex + 1]?.youtubeId;
   useEffect(() => {
-    if (!activeShortYtId || fetchedShortIdsRef.current.has(activeShortYtId)) return;
-    fetchedShortIdsRef.current.add(activeShortYtId);
+    const idsToFetch = [activeShortYtId, nextShortYtId].filter(
+      (id): id is string => Boolean(id) && !fetchedShortIdsRef.current.has(id!)
+    );
+    if (idsToFetch.length === 0) return;
 
     let cancelled = false;
-    fetch(`/api/youtube/details?videoId=${encodeURIComponent(activeShortYtId)}`)
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (!cancelled && data?.video) {
-          setResolvedShortOwners((prev) => ({
-            ...prev,
-            [activeShortYtId]: data.video,
-          }));
-        }
-      })
-      .catch(() => {});
+    idsToFetch.forEach((ytId) => {
+      fetchedShortIdsRef.current.add(ytId);
+      fetch(`/api/youtube/details?videoId=${encodeURIComponent(ytId)}`)
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
+          if (!cancelled && data?.video) {
+            setResolvedShortOwners((prev) => ({
+              ...prev,
+              [ytId]: data.video,
+            }));
+          }
+        })
+        .catch(() => {});
+    });
 
     return () => {
       cancelled = true;
     };
-  }, [activeShortYtId]);
+  }, [activeShortYtId, nextShortYtId]);
 
   const handleRefreshShorts = async () => {
     setIsRefreshing(true);
@@ -338,7 +392,6 @@ export const ShortsView: React.FC = () => {
           id="shorts-reload-current-btn"
           onClick={(e) => {
             e.stopPropagation();
-            setLoadedIframeKey('');
             setIsPlaying(true);
             setReloadAttempt((prev) => prev + 1);
           }}
@@ -434,7 +487,7 @@ export const ShortsView: React.FC = () => {
                     className="relative w-full h-full cursor-pointer overflow-hidden flex items-center justify-center bg-black"
                     onClick={(e) => handleVideoTap(short, e)}
                   >
-                    {isActive ? (
+                    {Math.abs(index - activeIndex) <= 1 ? (
                       <div className="relative w-full h-full flex items-center justify-center overflow-hidden">
                         {/* Instant Poster Backdrop (eliminates black screen while YouTube iframe initializes) */}
                         {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -452,11 +505,15 @@ export const ShortsView: React.FC = () => {
                           }}
                         />
 
-                        {/* Persistent Zero-Reload IFrame controlled via postMessage */}
+                        {/* 3-Slot Warm IFrame Pool (prev, active, next): static src never reloads on swipe */}
                         <iframe
                           key={`short-frame-${short.youtubeId}-${reloadAttempt}`}
-                          ref={activeIframeRef}
-                          src={`https://www.youtube.com/embed/${short.youtubeId}?autoplay=1&loop=1&playlist=${short.youtubeId}&controls=0&modestbranding=1&rel=0&playsinline=1&enablejsapi=1&iv_load_policy=3&disablekb=1${
+                          ref={(el) => {
+                            iframeRefsMap.current[index] = el;
+                          }}
+                          src={`https://www.youtube.com/embed/${short.youtubeId}?autoplay=${
+                            index === 0 && reloadAttempt === 0 ? 1 : 0
+                          }&mute=1&loop=1&playlist=${short.youtubeId}&controls=0&modestbranding=1&rel=0&playsinline=1&enablejsapi=1&iv_load_policy=3&disablekb=1${
                             typeof window !== 'undefined'
                               ? `&origin=${encodeURIComponent(window.location.origin)}`
                               : ''
@@ -465,21 +522,27 @@ export const ShortsView: React.FC = () => {
                           referrerPolicy="strict-origin-when-cross-origin"
                           onLoad={() => {
                             const frameKey = `${short.youtubeId}-${reloadAttempt}`;
-                            setLoadedIframeKey(frameKey);
-                            // Sync current mute & playback preferences without reloading iframe
-                            sendShortPlayerCommand(isMutedRef.current ? 'mute' : 'unMute');
-                            sendShortPlayerCommand('playVideo');
+                            setReadyIframes((prev) => ({ ...prev, [frameKey]: true }));
+                            const frame = iframeRefsMap.current[index];
+                            if (index === activeIndexRef.current) {
+                              sendCommandToIframe(frame, isMutedRef.current ? 'mute' : 'unMute');
+                              sendCommandToIframe(frame, 'playVideo');
+                            } else {
+                              // Keep pre-warmed neighbor paused and silent until user swipes to it
+                              sendCommandToIframe(frame, 'pauseVideo');
+                              sendCommandToIframe(frame, 'mute');
+                            }
                           }}
-                          className={`relative z-10 w-full h-full scale-[1.38] md:scale-[1.34] object-cover pointer-events-none origin-center transition-opacity duration-300 ${
-                            loadedIframeKey === `${short.youtubeId}-${reloadAttempt}`
+                          className={`relative z-10 w-full h-full scale-[1.38] md:scale-[1.34] object-cover pointer-events-none origin-center transition-opacity duration-200 ${
+                            isActive && readyIframes[`${short.youtubeId}-${reloadAttempt}`]
                               ? 'opacity-100'
                               : 'opacity-0'
                           }`}
                           allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
                         />
 
-                        {/* Subtle buffering badge only while iframe is initializing */}
-                        {loadedIframeKey !== `${short.youtubeId}-${reloadAttempt}` && isPlaying && (
+                        {/* Subtle buffering badge only while active iframe is still initializing */}
+                        {isActive && !readyIframes[`${short.youtubeId}-${reloadAttempt}`] && isPlaying && (
                           <div className="absolute inset-0 z-20 flex items-center justify-center pointer-events-none">
                             <div className="px-3 py-2 rounded-full bg-black/65 backdrop-blur-md border border-white/15 text-white text-xs font-medium flex items-center gap-2 shadow-lg">
                               <Loader2 className="w-4 h-4 animate-spin text-red-500" />
@@ -489,7 +552,7 @@ export const ShortsView: React.FC = () => {
                         )}
 
                         {/* Clean Pause Overlay (keeps iframe mounted so resuming continues at exact timestamp) */}
-                        {!isPlaying && (
+                        {isActive && !isPlaying && (
                           <div className="absolute inset-0 z-20 bg-black/30 backdrop-blur-[1px] flex items-center justify-center pointer-events-none">
                             <div className="w-16 h-16 rounded-full bg-black/65 backdrop-blur-md flex items-center justify-center text-white border border-white/20 shadow-xl">
                               <Play className="w-8 h-8 fill-white translate-x-0.5" />
@@ -498,7 +561,7 @@ export const ShortsView: React.FC = () => {
                         )}
 
                         {/* Animated Play/Pause feedback popup */}
-                        {showPlayStateFeedback && (
+                        {isActive && showPlayStateFeedback && (
                           <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-30">
                             <div className="w-18 h-18 rounded-full bg-black/70 backdrop-blur-md flex items-center justify-center text-white border border-white/20 animate-in zoom-in-75 fade-in duration-150">
                               {isPlaying ? (
@@ -511,7 +574,7 @@ export const ShortsView: React.FC = () => {
                         )}
 
                         {/* Double tap glowing heart animation */}
-                        {doubleTapHeart?.id === short.id && (
+                        {isActive && doubleTapHeart?.id === short.id && (
                           <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-40">
                             <div className="text-red-500 animate-in zoom-in-50 fade-in duration-200">
                               <Heart className="w-24 h-24 fill-red-500 text-red-500 drop-shadow-[0_0_20px_rgba(239,68,68,0.8)] scale-110" />
