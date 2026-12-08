@@ -76,6 +76,9 @@ interface AppContextType {
 
   videos: Video[];
   shorts: Video[];
+  shortsFeedOverride: { videos: Video[]; label: string; returnView: PageView } | null;
+  clearShortsFeedOverride: () => void;
+  openShortVideo: (short: Video, playlistShorts?: Video[], sourceLabel?: string) => void;
   fetchShorts: (query?: string, isAppend?: boolean) => Promise<void>;
   searchResults: Video[];
   activeVideo: Video | null;
@@ -306,6 +309,14 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
   } = useProfile();
   const [videos, setVideos] = useState<Video[]>(INITIAL_VIDEOS);
   const [shorts, setShorts] = useState<Video[]>(INITIAL_SHORTS);
+  const [shortsFeedOverride, setShortsFeedOverride] = useState<{
+    videos: Video[];
+    label: string;
+    returnView: PageView;
+  } | null>(null);
+  const clearShortsFeedOverride = useCallback(() => {
+    setShortsFeedOverride(null);
+  }, []);
   const [searchResults, setSearchResults] = useState<Video[]>([]);
   const [activeVideo, setActiveVideo] = useState<Video | null>(null);
   const [currentView, setCurrentView] = useState<PageView>('home');
@@ -1458,6 +1469,56 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     ]
   );
 
+  const openShortVideo = useCallback(
+    (short: Video, playlistShorts?: Video[], sourceLabel?: string) => {
+      if (!short) return;
+
+      // Record in local metadata map & watch history
+      setSavedVideosMap((prev) => ({ ...prev, [short.id]: short }));
+      setHistoryVideoIds((prev) => [short.id, ...prev.filter((item) => item !== short.id)]);
+
+      // Dismiss floating mini player so it never overlaps the vertical Shorts player
+      setIsMiniPlayerDismissed(true);
+      setActiveVideo(short);
+
+      if (Array.isArray(playlistShorts) && playlistShorts.length > 0) {
+        const seen = new Set<string>();
+        const normalized: Video[] = [];
+        for (const item of playlistShorts) {
+          const key = item.youtubeId || item.id;
+          if (!seen.has(key)) {
+            seen.add(key);
+            normalized.push(item);
+          }
+        }
+        const clickedKey = short.youtubeId || short.id;
+        if (!seen.has(clickedKey)) {
+          normalized.unshift(short);
+        }
+        setShortsFeedOverride({
+          videos: normalized,
+          label: sourceLabel || short.channelTitle || 'Channel Shorts',
+          returnView: currentView === 'shorts' ? previousView : currentView,
+        });
+      } else {
+        setShortsFeedOverride(null);
+        // Ensure clicked Short exists in global shorts feed
+        setShorts((prev) => {
+          const exists = prev.some(
+            (s) => s.id === short.id || (s.youtubeId && s.youtubeId === short.youtubeId)
+          );
+          return exists ? prev : [short, ...prev];
+        });
+      }
+
+      setCurrentView('shorts');
+      if (typeof window !== 'undefined') {
+        window.scrollTo({ top: 0, behavior: 'auto' });
+      }
+    },
+    [currentView, previousView]
+  );
+
   const playDirectYouTubeVideo = async (input: string) => {
     if (!input.trim()) return;
     setIsLoadingVideos(true);
@@ -1780,6 +1841,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
 
       // Sync subscribed state with subscribedChannelIds
       if (matchedChannel) {
+        setShortsFeedOverride(null);
         matchedChannel = {
           ...matchedChannel,
           isSubscribed: subscribedChannelIds.includes(matchedChannel.id),
@@ -2185,6 +2247,9 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
         setIsLoginModalOpen,
         videos,
         shorts,
+        shortsFeedOverride,
+        clearShortsFeedOverride,
+        openShortVideo,
         fetchShorts,
         searchResults,
         activeVideo,

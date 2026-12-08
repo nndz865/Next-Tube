@@ -14,7 +14,7 @@ interface ShortsShelfProps {
 }
 
 export const ShortsShelf: React.FC<ShortsShelfProps> = ({ shorts }) => {
-  const { setCurrentView, setActiveVideo, fetchShorts } = useApp();
+  const { openShortVideo, fetchShorts } = useApp();
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [canScrollLeft, setCanScrollLeft] = useState(false);
@@ -47,8 +47,7 @@ export const ShortsShelf: React.FC<ShortsShelfProps> = ({ shorts }) => {
   };
 
   const handleOpenShort = (short: Video) => {
-    setActiveVideo(short);
-    setCurrentView('shorts');
+    openShortVideo(short);
   };
 
   if (!shorts || shorts.length === 0) return null;

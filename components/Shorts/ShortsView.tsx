@@ -21,6 +21,7 @@ import {
   Heart,
   Loader2,
   RotateCw,
+  ArrowLeft,
 } from 'lucide-react';
 import { ShortsCommentsModal } from './ShortsCommentsModal';
 import { ShortsScrubberBar } from './ShortsScrubberBar';
@@ -43,7 +44,10 @@ const TRENDING_QUERIES = [
 
 export const ShortsView: React.FC = () => {
   const {
-    shorts,
+    shorts: globalShorts,
+    shortsFeedOverride,
+    clearShortsFeedOverride,
+    setCurrentView,
     activeVideo,
     fetchShorts,
     likedVideoIds,
@@ -56,7 +60,21 @@ export const ShortsView: React.FC = () => {
     openChannel,
   } = useApp();
 
-  const [activeIndex, setActiveIndex] = useState<number>(0);
+  const shorts =
+    shortsFeedOverride && shortsFeedOverride.videos.length > 0
+      ? shortsFeedOverride.videos
+      : globalShorts;
+  const isChannelShortsMode = Boolean(shortsFeedOverride && shortsFeedOverride.videos.length > 0);
+
+  const [initialStartIndex] = useState<number>(() => {
+    if (!activeVideo || shorts.length === 0) return 0;
+    const foundIdx = shorts.findIndex(
+      (s) => s.id === activeVideo.id || (s.youtubeId && s.youtubeId === activeVideo.youtubeId)
+    );
+    return foundIdx >= 0 ? foundIdx : 0;
+  });
+
+  const [activeIndex, setActiveIndex] = useState<number>(initialStartIndex);
   const [isMuted, setIsMuted] = useState<boolean>(false);
   const [isPlaying, setIsPlaying] = useState<boolean>(true);
   const [activeCommentsShort, setActiveCommentsShort] = useState<Video | null>(null);
@@ -224,8 +242,9 @@ export const ShortsView: React.FC = () => {
     };
   }, [shorts]);
 
-  // Auto-fetch more shorts when near end of list
+  // Auto-fetch more shorts when near end of list (only for global FYP feed, not channel Shorts playlist)
   useEffect(() => {
+    if (isChannelShortsMode) return;
     if (activeIndex >= shorts.length - 3 && shorts.length > 0 && !isAutoFetchingRef.current) {
       isAutoFetchingRef.current = true;
       const nextQuery = TRENDING_QUERIES[queryRotationIndexRef.current % TRENDING_QUERIES.length];
@@ -237,13 +256,13 @@ export const ShortsView: React.FC = () => {
         }, 800);
       });
     }
-  }, [activeIndex, shorts.length, fetchShorts]);
+  }, [activeIndex, shorts.length, fetchShorts, isChannelShortsMode]);
 
   // Scroll to index helper
-  const scrollToIndex = useCallback((index: number) => {
+  const scrollToIndex = useCallback((index: number, behavior: ScrollBehavior = 'smooth') => {
     const target = itemRefs.current[index];
     if (target) {
-      target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      target.scrollIntoView({ behavior, block: 'center' });
     }
   }, []);
 
@@ -280,24 +299,27 @@ export const ShortsView: React.FC = () => {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [handleNext, handlePrev, toggleMute, togglePlayPause]);
 
-  // Initial select or scroll to active video
+  // Initial jump directly to tapped Short (instant auto scroll so there's zero jump from #0)
+  const didInitialScrollRef = useRef<boolean>(false);
   useEffect(() => {
     if (activeVideo && shorts.length > 0) {
       const idx = shorts.findIndex(
         (s) => s.id === activeVideo.id || (s.youtubeId && s.youtubeId === activeVideo.youtubeId)
       );
       if (idx !== -1) {
-        scrollToIndex(idx);
+        const behavior: ScrollBehavior = didInitialScrollRef.current ? 'smooth' : 'auto';
+        didInitialScrollRef.current = true;
+        scrollToIndex(idx, behavior);
       }
     }
   }, [activeVideo, shorts, scrollToIndex]);
 
   // Initial fetch if empty
   useEffect(() => {
-    if (shorts.length === 0) {
+    if (!isChannelShortsMode && shorts.length === 0) {
       fetchShorts(undefined, false);
     }
-  }, [fetchShorts, shorts.length]);
+  }, [fetchShorts, shorts.length, isChannelShortsMode]);
 
   // Resolve authentic YouTube owner for the active Short AND prefetch the next Short in background
   const activeShortYtId = shorts[activeIndex]?.youtubeId;
@@ -330,11 +352,12 @@ export const ShortsView: React.FC = () => {
   }, [activeShortYtId, nextShortYtId]);
 
   const handleRefreshShorts = async () => {
+    clearShortsFeedOverride();
     setIsRefreshing(true);
     try {
       await fetchShorts(undefined, false);
       setActiveIndex(0);
-      scrollToIndex(0);
+      scrollToIndex(0, 'auto');
     } finally {
       setIsRefreshing(false);
     }
@@ -377,22 +400,59 @@ export const ShortsView: React.FC = () => {
 
   return (
     <div className="relative w-full h-[calc(100dvh-3.5rem-3.25rem)] md:h-[calc(100dvh-3.5rem)] bg-black flex items-center justify-center overflow-hidden select-none">
-      {/* Top Floating Controls: Trending FYP Pill & Refresh Button */}
+      {/* Top Floating Controls: Channel Back Pill or Trending FYP Pill & Refresh Button */}
       <div className="absolute top-3 left-3 sm:left-6 z-30 flex items-center gap-2 pointer-events-auto">
-        <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/50 hover:bg-black/70 backdrop-blur-md border border-white/10 text-white text-xs font-semibold shadow-lg">
-          <Flame className="w-3.5 h-3.5 text-red-500 fill-red-500 animate-pulse" />
-          <span className="hidden sm:inline">Shorts FYP</span>
-        </div>
-        <button
-          id="refresh-shorts-btn"
-          onClick={handleRefreshShorts}
-          disabled={isRefreshing}
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/50 hover:bg-black/70 active:scale-95 backdrop-blur-md border border-white/10 text-white text-xs font-medium shadow-lg transition-all cursor-pointer"
-          title="Muat rekomendasi shorts baru"
-        >
-          <RefreshCw className={`w-3.5 h-3.5 text-red-400 ${isRefreshing ? 'animate-spin' : ''}`} />
-          <span className="hidden xs:inline">{isRefreshing ? 'Memuat...' : 'Acak Shorts'}</span>
-        </button>
+        {isChannelShortsMode && shortsFeedOverride ? (
+          <>
+            <button
+              id="shorts-back-to-channel-btn"
+              type="button"
+              onClick={() => {
+                const returnTo = shortsFeedOverride.returnView || 'channel';
+                clearShortsFeedOverride();
+                setCurrentView(returnTo);
+              }}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/65 hover:bg-black/85 active:scale-95 backdrop-blur-md border border-white/15 text-white text-xs font-semibold shadow-lg transition-all cursor-pointer"
+              title={`Kembali ke ${shortsFeedOverride.label}`}
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span className="max-w-[140px] sm:max-w-[200px] truncate">
+                {shortsFeedOverride.label}
+              </span>
+            </button>
+            <button
+              id="shorts-switch-fyp-btn"
+              type="button"
+              onClick={() => {
+                clearShortsFeedOverride();
+                setActiveIndex(0);
+                scrollToIndex(0, 'auto');
+              }}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/50 hover:bg-black/70 backdrop-blur-md border border-white/10 text-white text-xs font-medium shadow-lg transition-all cursor-pointer"
+              title="Beralih ke Shorts FYP"
+            >
+              <Flame className="w-3.5 h-3.5 text-red-500 fill-red-500" />
+              <span className="hidden sm:inline">Shorts FYP</span>
+            </button>
+          </>
+        ) : (
+          <>
+            <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/50 hover:bg-black/70 backdrop-blur-md border border-white/10 text-white text-xs font-semibold shadow-lg">
+              <Flame className="w-3.5 h-3.5 text-red-500 fill-red-500 animate-pulse" />
+              <span className="hidden sm:inline">Shorts FYP</span>
+            </div>
+            <button
+              id="refresh-shorts-btn"
+              onClick={handleRefreshShorts}
+              disabled={isRefreshing}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/50 hover:bg-black/70 active:scale-95 backdrop-blur-md border border-white/10 text-white text-xs font-medium shadow-lg transition-all cursor-pointer"
+              title="Muat rekomendasi shorts baru"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 text-red-400 ${isRefreshing ? 'animate-spin' : ''}`} />
+              <span className="hidden xs:inline">{isRefreshing ? 'Memuat...' : 'Acak Shorts'}</span>
+            </button>
+          </>
+        )}
       </div>
 
       {/* Top Right Quick Reload & Sound Toggle */}
@@ -521,7 +581,7 @@ export const ShortsView: React.FC = () => {
                             iframeRefsMap.current[index] = el;
                           }}
                           src={`https://www.youtube.com/embed/${short.youtubeId}?autoplay=${
-                            index === 0 && reloadAttempt === 0 ? 1 : 0
+                            index === initialStartIndex && reloadAttempt === 0 ? 1 : 0
                           }&mute=1&loop=1&playlist=${short.youtubeId}&controls=0&modestbranding=1&rel=0&playsinline=1&enablejsapi=1&iv_load_policy=3&disablekb=1${
                             typeof window !== 'undefined'
                               ? `&origin=${encodeURIComponent(window.location.origin)}`

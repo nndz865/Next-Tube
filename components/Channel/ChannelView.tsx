@@ -37,6 +37,7 @@ export const ChannelView: React.FC = () => {
     subscribedChannelIds,
     toggleSubscribe,
     playVideoById,
+    openShortVideo,
     setShareModalVideo,
     searchYouTube,
     updateChannelInState,
@@ -862,7 +863,7 @@ export const ChannelView: React.FC = () => {
                     {channelShorts.slice(0, 6).map((short) => (
                       <div
                         key={short.id}
-                        onClick={() => playVideoById(short.id, short)}
+                        onClick={() => openShortVideo(short, channelShorts, channel.title)}
                         className="group cursor-pointer flex flex-col"
                       >
                         <div className="relative aspect-[9/16] rounded-xl overflow-hidden bg-black shadow-xs group-hover:scale-102 transition-transform">
@@ -1009,7 +1010,7 @@ export const ChannelView: React.FC = () => {
                     {channelShorts.map((short) => (
                       <div
                         key={short.id}
-                        onClick={() => playVideoById(short.id, short)}
+                        onClick={() => openShortVideo(short, channelShorts, channel.title)}
                         className="group cursor-pointer flex flex-col"
                       >
                         <div className="relative aspect-[9/16] rounded-xl overflow-hidden bg-black shadow-xs group-hover:scale-102 transition-transform">
