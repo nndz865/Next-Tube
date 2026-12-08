@@ -23,10 +23,12 @@ import {
   RotateCw,
 } from 'lucide-react';
 import { ShortsCommentsModal } from './ShortsCommentsModal';
+import { ShortsScrubberBar } from './ShortsScrubberBar';
 import {
   isPlaceholderChannelTitle,
   resolveAuthenticVideoOwner,
 } from '@/lib/youtube-owner';
+import { parseDurationToSeconds } from '@/lib/library';
 
 const TRENDING_QUERIES = [
   '#shorts fyp viral tiktok terbaru 2026',
@@ -61,7 +63,6 @@ export const ShortsView: React.FC = () => {
   const [expandedDescriptionIndex, setExpandedDescriptionIndex] = useState<number | null>(null);
   const [showPlayStateFeedback, setShowPlayStateFeedback] = useState<boolean>(false);
   const [doubleTapHeart, setDoubleTapHeart] = useState<{ id: string; key: number } | null>(null);
-  const [progressPercentage, setProgressPercentage] = useState<number>(0);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [reloadAttempt, setReloadAttempt] = useState<number>(0);
   const [readyIframes, setReadyIframes] = useState<Record<string, boolean>>({});
@@ -81,15 +82,41 @@ export const ShortsView: React.FC = () => {
   }, [isMuted]);
 
   const sendCommandToIframe = useCallback(
-    (iframe: HTMLIFrameElement | null | undefined, func: 'playVideo' | 'pauseVideo' | 'mute' | 'unMute') => {
+    (
+      iframe: HTMLIFrameElement | null | undefined,
+      func: 'playVideo' | 'pauseVideo' | 'mute' | 'unMute' | 'seekTo',
+      args: unknown[] = []
+    ) => {
       try {
         iframe?.contentWindow?.postMessage(
-          JSON.stringify({ event: 'command', func, args: [] }),
+          JSON.stringify({ event: 'command', func, args }),
           '*'
         );
       } catch {}
     },
     []
+  );
+
+  const registerYouTubeIframeListener = useCallback(
+    (iframe: HTMLIFrameElement | null | undefined, iframeId: number) => {
+      try {
+        iframe?.contentWindow?.postMessage(
+          JSON.stringify({ event: 'listening', id: iframeId, channel: 'widget' }),
+          '*'
+        );
+      } catch {}
+    },
+    []
+  );
+
+  const handleSeekActiveShort = useCallback(
+    (seconds: number, allowSeekAhead: boolean) => {
+      sendCommandToIframe(iframeRefsMap.current[activeIndexRef.current], 'seekTo', [
+        seconds,
+        allowSeekAhead,
+      ]);
+    },
+    [sendCommandToIframe]
   );
 
   const sendShortPlayerCommand = useCallback(
@@ -138,6 +165,7 @@ export const ShortsView: React.FC = () => {
     const activeFrameKey = activeShort ? `${activeShort.youtubeId}-${reloadAttempt}` : '';
     const t1 = setTimeout(() => {
       const f = iframeRefsMap.current[activeIndex];
+      registerYouTubeIframeListener(f, activeIndex);
       sendCommandToIframe(f, isMutedRef.current ? 'mute' : 'unMute');
       sendCommandToIframe(f, 'playVideo');
     }, 180);
@@ -151,7 +179,7 @@ export const ShortsView: React.FC = () => {
       clearTimeout(t1);
       clearTimeout(t2);
     };
-  }, [activeIndex, reloadAttempt, shorts, sendCommandToIframe]);
+  }, [activeIndex, reloadAttempt, shorts, sendCommandToIframe, registerYouTubeIframeListener]);
 
   const isAutoFetchingRef = useRef<boolean>(false);
   const queryRotationIndexRef = useRef<number>(0);
@@ -163,25 +191,6 @@ export const ShortsView: React.FC = () => {
   useEffect(() => {
     itemRefs.current = itemRefs.current.slice(0, shorts.length);
   }, [shorts.length]);
-
-  // Simulate smooth progress bar for active short
-  useEffect(() => {
-    if (!isPlaying) {
-      return;
-    }
-
-    const approxDurationMs = 25000;
-    const intervalTime = 200;
-    const step = (intervalTime / approxDurationMs) * 100;
-
-    const interval = setInterval(() => {
-      setProgressPercentage((prev) => (prev >= 100 ? 0 : prev + step));
-    }, intervalTime);
-
-    return () => {
-      clearInterval(interval);
-    };
-  }, [activeIndex, isPlaying]);
 
   // Handle intersection observer to detect which short is in focus
   useEffect(() => {
@@ -439,11 +448,11 @@ export const ShortsView: React.FC = () => {
           </button>
         </div>
       ) : (
-        /* Vertical Snap Feed Container */
+        /* Vertical Snap Feed Container (GPU-composited for butter-smooth 60fps swiping) */
         <div
           ref={containerRef}
           id="shorts-vertical-feed"
-          className="w-full h-full overflow-y-scroll snap-y snap-mandatory scrollbar-none flex flex-col items-center"
+          className="w-full h-full overflow-y-scroll snap-y snap-mandatory scrollbar-none overscroll-y-contain scroll-smooth flex flex-col items-center"
         >
           {shorts.map((short, index) => {
             const isActive = index === activeIndex;
@@ -524,6 +533,7 @@ export const ShortsView: React.FC = () => {
                             const frameKey = `${short.youtubeId}-${reloadAttempt}`;
                             setReadyIframes((prev) => ({ ...prev, [frameKey]: true }));
                             const frame = iframeRefsMap.current[index];
+                            registerYouTubeIframeListener(frame, index);
                             if (index === activeIndexRef.current) {
                               sendCommandToIframe(frame, isMutedRef.current ? 'mute' : 'unMute');
                               sendCommandToIframe(frame, 'playVideo');
@@ -700,12 +710,12 @@ export const ShortsView: React.FC = () => {
                         <div className="w-full h-full rounded-full bg-black flex items-center justify-center overflow-hidden">
                           {/* eslint-disable-next-line @next/next/no-img-element */}
                           <img
-                            src={short.channelAvatar}
+                            src={shortAvatar}
                             alt="Sound track avatar"
                             className="w-full h-full object-cover"
                             referrerPolicy="no-referrer"
                             onError={(e) => {
-                              e.currentTarget.src = `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(short.channelTitle || 'YT')}`;
+                              e.currentTarget.src = `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(owner.channelTitle || 'YT')}`;
                             }}
                           />
                         </div>
@@ -715,9 +725,9 @@ export const ShortsView: React.FC = () => {
 
                   {/* 
                     Bottom Video Metadata Overlay (Authentic YouTube Shorts):
-                    Channel Info, Subscribe Pill, Title/Hashtags, Audio Track, and Red Progress Bar
+                    Channel Info, Subscribe Pill, Title/Hashtags, Audio Track, and Interactive Scrubber
                   */}
-                  <div className="absolute inset-x-0 bottom-0 z-20 pt-20 pb-3 px-3.5 sm:px-4 bg-gradient-to-t from-black/95 via-black/60 to-transparent text-white pointer-events-none">
+                  <div className="absolute inset-x-0 bottom-0 z-20 pt-20 pb-6 px-3.5 sm:px-4 bg-gradient-to-t from-black/95 via-black/60 to-transparent text-white pointer-events-none">
                     {/* Channel Row (Authentic YouTube Account) */}
                     <div className="flex items-center gap-2 mb-2 pointer-events-auto flex-wrap">
                       <div
@@ -815,19 +825,24 @@ export const ShortsView: React.FC = () => {
                       <Music2 className="w-3.5 h-3.5 text-white shrink-0 animate-pulse" />
                       <div className="overflow-hidden whitespace-nowrap w-full">
                         <span className="inline-block truncate">
-                          Suara asli - {short.channelTitle}
+                          Suara asli - {owner.channelTitle}
                         </span>
                       </div>
                     </div>
                   </div>
 
-                  {/* Red Playback Progress Bar at the very bottom */}
-                  <div className="absolute bottom-0 left-0 right-0 h-[2.5px] bg-white/20 z-30 overflow-hidden">
-                    <div
-                      className="h-full bg-red-600 transition-all duration-300 ease-linear"
-                      style={{ width: `${isActive && isPlaying ? progressPercentage : 0}%` }}
+                  {/* Interactive Red YouTube Shorts Scrubber / Seek Bar */}
+                  {isActive ? (
+                    <ShortsScrubberBar
+                      key={`scrubber-${short.youtubeId}-${reloadAttempt}`}
+                      iframeIndex={index}
+                      fallbackDurationSeconds={parseDurationToSeconds(short.duration) || 45}
+                      isPlaying={isPlaying}
+                      onSeek={handleSeekActiveShort}
                     />
-                  </div>
+                  ) : (
+                    <div className="absolute bottom-1.5 left-2.5 right-2.5 h-[3px] rounded-full bg-white/20 z-30 pointer-events-none" />
+                  )}
                 </div>
               </div>
             );
