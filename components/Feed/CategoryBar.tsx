@@ -150,7 +150,7 @@ export const CategoryBar: React.FC = React.memo(() => {
   const recentKeywords = useMemo(() => searchHistory.slice(0, 8), [searchHistory]);
 
   return (
-    <div className="sticky top-0 z-20 bg-[var(--bg-main)]/95 backdrop-blur-md border-b border-[var(--border-default)] transition-colors">
+    <div className="sticky top-14 z-20 bg-[var(--bg-main)]/95 backdrop-blur-md border-b border-[var(--border-default)] transition-colors">
       {/* Primary Category Navigation Row */}
       <div className="relative flex items-center py-2 px-3 sm:px-4">
         {/* Scroll Left Button */}

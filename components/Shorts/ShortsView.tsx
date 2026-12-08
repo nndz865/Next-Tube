@@ -258,25 +258,92 @@ export const ShortsView: React.FC = () => {
     }
   }, [activeIndex, shorts.length, fetchShorts, isChannelShortsMode]);
 
-  // Scroll to index helper
+  // Scroll directly inside the Shorts feed container (never scrolls outer window)
   const scrollToIndex = useCallback((index: number, behavior: ScrollBehavior = 'smooth') => {
+    const container = containerRef.current;
     const target = itemRefs.current[index];
-    if (target) {
-      target.scrollIntoView({ behavior, block: 'center' });
+    if (container && target) {
+      container.scrollTo({ top: target.offsetTop, behavior });
+    } else if (target) {
+      target.scrollIntoView({ behavior, block: 'start' });
     }
   }, []);
 
   const handleNext = useCallback(() => {
-    if (activeIndex < shorts.length - 1) {
-      scrollToIndex(activeIndex + 1);
+    const current = activeIndexRef.current;
+    if (current < shorts.length - 1) {
+      const nextIdx = current + 1;
+      activeIndexRef.current = nextIdx;
+      setActiveIndex(nextIdx);
+      setIsPlaying(true);
+      scrollToIndex(nextIdx, 'smooth');
     }
-  }, [activeIndex, shorts.length, scrollToIndex]);
+  }, [shorts.length, scrollToIndex]);
 
   const handlePrev = useCallback(() => {
-    if (activeIndex > 0) {
-      scrollToIndex(activeIndex - 1);
+    const current = activeIndexRef.current;
+    if (current > 0) {
+      const prevIdx = current - 1;
+      activeIndexRef.current = prevIdx;
+      setActiveIndex(prevIdx);
+      setIsPlaying(true);
+      scrollToIndex(prevIdx, 'smooth');
     }
-  }, [activeIndex, scrollToIndex]);
+  }, [scrollToIndex]);
+
+  // Smooth desktop mouse-wheel & trackpad navigation (1 gesture = 1 Short, fixes mandatory snap-back lock)
+  const wheelLockUntilRef = useRef<number>(0);
+  const wheelAccumRef = useRef<number>(0);
+  const wheelResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isCommentsOpenRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    isCommentsOpenRef.current = Boolean(activeCommentsShort);
+  }, [activeCommentsShort]);
+
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+
+    const handleWheel = (e: WheelEvent) => {
+      if (isCommentsOpenRef.current) return;
+      if (Math.abs(e.deltaY) < Math.abs(e.deltaX)) return;
+
+      e.preventDefault();
+
+      const now = Date.now();
+      if (now < wheelLockUntilRef.current) {
+        return;
+      }
+
+      wheelAccumRef.current += e.deltaY;
+      if (wheelResetTimerRef.current) {
+        clearTimeout(wheelResetTimerRef.current);
+      }
+      wheelResetTimerRef.current = setTimeout(() => {
+        wheelAccumRef.current = 0;
+      }, 140);
+
+      if (Math.abs(wheelAccumRef.current) >= 24) {
+        const direction = wheelAccumRef.current > 0 ? 1 : -1;
+        wheelAccumRef.current = 0;
+        wheelLockUntilRef.current = now + 380;
+        if (direction > 0) {
+          handleNext();
+        } else {
+          handlePrev();
+        }
+      }
+    };
+
+    container.addEventListener('wheel', handleWheel, { passive: false });
+    return () => {
+      container.removeEventListener('wheel', handleWheel);
+      if (wheelResetTimerRef.current) {
+        clearTimeout(wheelResetTimerRef.current);
+      }
+    };
+  }, [handleNext, handlePrev, shorts.length]);
 
   // Keyboard navigation
   useEffect(() => {
@@ -299,18 +366,20 @@ export const ShortsView: React.FC = () => {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [handleNext, handlePrev, toggleMute, togglePlayPause]);
 
-  // Initial jump directly to tapped Short (instant auto scroll so there's zero jump from #0)
-  const didInitialScrollRef = useRef<boolean>(false);
+  // Initial jump directly to tapped Short ONCE per activeVideo change (never snaps back when more Shorts load)
+  const lastScrolledVideoKeyRef = useRef<string | null>(null);
   useEffect(() => {
-    if (activeVideo && shorts.length > 0) {
-      const idx = shorts.findIndex(
-        (s) => s.id === activeVideo.id || (s.youtubeId && s.youtubeId === activeVideo.youtubeId)
-      );
-      if (idx !== -1) {
-        const behavior: ScrollBehavior = didInitialScrollRef.current ? 'smooth' : 'auto';
-        didInitialScrollRef.current = true;
-        scrollToIndex(idx, behavior);
-      }
+    if (!activeVideo || shorts.length === 0) return;
+    const videoKey = activeVideo.youtubeId || activeVideo.id;
+    if (lastScrolledVideoKeyRef.current === videoKey) return;
+
+    const idx = shorts.findIndex(
+      (s) => s.id === activeVideo.id || (s.youtubeId && s.youtubeId === activeVideo.youtubeId)
+    );
+    if (idx !== -1) {
+      const behavior: ScrollBehavior = lastScrolledVideoKeyRef.current ? 'smooth' : 'auto';
+      lastScrolledVideoKeyRef.current = videoKey;
+      scrollToIndex(idx, behavior);
     }
   }, [activeVideo, shorts, scrollToIndex]);
 
@@ -508,11 +577,11 @@ export const ShortsView: React.FC = () => {
           </button>
         </div>
       ) : (
-        /* Vertical Snap Feed Container (GPU-composited for butter-smooth 60fps swiping) */
+        /* Vertical Snap Feed Container (native touch-pan-y + wheel navigation, no CSS scroll-smooth lock) */
         <div
           ref={containerRef}
           id="shorts-vertical-feed"
-          className="w-full h-full overflow-y-scroll snap-y snap-mandatory scrollbar-none overscroll-y-contain scroll-smooth flex flex-col items-center"
+          className="relative w-full h-full overflow-y-scroll snap-y snap-mandatory scrollbar-none overscroll-y-contain touch-pan-y flex flex-col items-center"
         >
           {shorts.map((short, index) => {
             const isActive = index === activeIndex;

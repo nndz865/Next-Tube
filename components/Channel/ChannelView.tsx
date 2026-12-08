@@ -485,7 +485,7 @@ export const ChannelView: React.FC = () => {
   return (
     <div id="channel-page-container" className="w-full min-h-screen bg-[var(--bg-main)] text-gray-900 dark:text-gray-100 pb-20">
       {/* Top Mobile Back Bar */}
-      <div className="sticky top-0 z-20 flex items-center justify-between px-3 py-2.5 bg-white/95 dark:bg-[#0f0f0f]/95 backdrop-blur-md border-b border-gray-200 dark:border-[#272727] md:hidden">
+      <div className="sticky top-14 z-20 flex items-center justify-between px-3 py-2.5 bg-white/95 dark:bg-[#0f0f0f]/95 backdrop-blur-md border-b border-gray-200 dark:border-[#272727] md:hidden">
         <button
           onClick={() => setCurrentView(previousView === 'channel' ? 'home' : previousView)}
           className="p-1.5 rounded-full hover:bg-gray-100 dark:hover:bg-[#272727] text-gray-700 dark:text-gray-200"

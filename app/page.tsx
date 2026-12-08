@@ -116,16 +116,16 @@ export default function Home() {
       <Navbar />
 
       {/* Main Container */}
-      <div className="flex flex-1 overflow-hidden">
+      <div className="flex flex-1 min-w-0">
         {/* Sidebar (Full / Mini on desktop, Drawer on mobile) */}
         <Sidebar />
 
         {/* Dynamic Content Body */}
         <main
-          className={`flex-1 min-w-0 overscroll-y-contain ${
+          className={`flex-1 min-w-0 ${
             isShortsMode
               ? 'overflow-hidden pb-13 md:pb-0 h-[calc(100dvh-3.5rem)]'
-              : 'overflow-y-auto pb-16 md:pb-0'
+              : 'pb-16 md:pb-0'
           }`}
         >
           {isWatchMode ? (
