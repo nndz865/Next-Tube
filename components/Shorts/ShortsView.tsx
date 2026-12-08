@@ -19,13 +19,17 @@ import {
   Flame,
   RefreshCw,
   Heart,
+  Loader2,
+  RotateCw,
+  ArrowLeft,
 } from 'lucide-react';
-import Image from 'next/image';
 import { ShortsCommentsModal } from './ShortsCommentsModal';
+import { ShortsScrubberBar } from './ShortsScrubberBar';
 import {
   isPlaceholderChannelTitle,
   resolveAuthenticVideoOwner,
 } from '@/lib/youtube-owner';
+import { parseDurationToSeconds } from '@/lib/library';
 
 const TRENDING_QUERIES = [
   '#shorts fyp viral tiktok terbaru 2026',
@@ -40,7 +44,10 @@ const TRENDING_QUERIES = [
 
 export const ShortsView: React.FC = () => {
   const {
-    shorts,
+    shorts: globalShorts,
+    shortsFeedOverride,
+    clearShortsFeedOverride,
+    setCurrentView,
     activeVideo,
     fetchShorts,
     likedVideoIds,
@@ -53,17 +60,144 @@ export const ShortsView: React.FC = () => {
     openChannel,
   } = useApp();
 
-  const [activeIndex, setActiveIndex] = useState<number>(0);
+  const shorts =
+    shortsFeedOverride && shortsFeedOverride.videos.length > 0
+      ? shortsFeedOverride.videos
+      : globalShorts;
+  const isChannelShortsMode = Boolean(shortsFeedOverride && shortsFeedOverride.videos.length > 0);
+
+  const [initialStartIndex] = useState<number>(() => {
+    if (!activeVideo || shorts.length === 0) return 0;
+    const foundIdx = shorts.findIndex(
+      (s) => s.id === activeVideo.id || (s.youtubeId && s.youtubeId === activeVideo.youtubeId)
+    );
+    return foundIdx >= 0 ? foundIdx : 0;
+  });
+
+  const [activeIndex, setActiveIndex] = useState<number>(initialStartIndex);
   const [isMuted, setIsMuted] = useState<boolean>(false);
   const [isPlaying, setIsPlaying] = useState<boolean>(true);
   const [activeCommentsShort, setActiveCommentsShort] = useState<Video | null>(null);
   const [expandedDescriptionIndex, setExpandedDescriptionIndex] = useState<number | null>(null);
   const [showPlayStateFeedback, setShowPlayStateFeedback] = useState<boolean>(false);
   const [doubleTapHeart, setDoubleTapHeart] = useState<{ id: string; key: number } | null>(null);
-  const [progressPercentage, setProgressPercentage] = useState<number>(0);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
+  const [reloadAttempt, setReloadAttempt] = useState<number>(0);
+  const [readyIframes, setReadyIframes] = useState<Record<string, boolean>>({});
   const [resolvedShortOwners, setResolvedShortOwners] = useState<Record<string, Partial<Video>>>({});
   const fetchedShortIdsRef = useRef<Set<string>>(new Set());
+  // 3-slot warm iframe pool (prev, active, next) for instant swipe playback
+  const iframeRefsMap = useRef<Record<number, HTMLIFrameElement | null>>({});
+  const activeIndexRef = useRef<number>(activeIndex);
+  const isMutedRef = useRef<boolean>(isMuted);
+
+  useEffect(() => {
+    activeIndexRef.current = activeIndex;
+  }, [activeIndex]);
+
+  useEffect(() => {
+    isMutedRef.current = isMuted;
+  }, [isMuted]);
+
+  const sendCommandToIframe = useCallback(
+    (
+      iframe: HTMLIFrameElement | null | undefined,
+      func: 'playVideo' | 'pauseVideo' | 'mute' | 'unMute' | 'seekTo',
+      args: unknown[] = []
+    ) => {
+      try {
+        iframe?.contentWindow?.postMessage(
+          JSON.stringify({ event: 'command', func, args }),
+          '*'
+        );
+      } catch {}
+    },
+    []
+  );
+
+  const registerYouTubeIframeListener = useCallback(
+    (iframe: HTMLIFrameElement | null | undefined, iframeId: number) => {
+      try {
+        iframe?.contentWindow?.postMessage(
+          JSON.stringify({ event: 'listening', id: iframeId, channel: 'widget' }),
+          '*'
+        );
+      } catch {}
+    },
+    []
+  );
+
+  const handleSeekActiveShort = useCallback(
+    (seconds: number, allowSeekAhead: boolean) => {
+      sendCommandToIframe(iframeRefsMap.current[activeIndexRef.current], 'seekTo', [
+        seconds,
+        allowSeekAhead,
+      ]);
+    },
+    [sendCommandToIframe]
+  );
+
+  const sendShortPlayerCommand = useCallback(
+    (func: 'playVideo' | 'pauseVideo' | 'mute' | 'unMute') => {
+      sendCommandToIframe(iframeRefsMap.current[activeIndexRef.current], func);
+    },
+    [sendCommandToIframe]
+  );
+
+  // Sync mute state via postMessage WITHOUT reloading the Shorts iframe
+  const toggleMute = useCallback(() => {
+    setIsMuted((prev) => {
+      const next = !prev;
+      sendShortPlayerCommand(next ? 'mute' : 'unMute');
+      return next;
+    });
+  }, [sendShortPlayerCommand]);
+
+  // Sync play/pause via postMessage WITHOUT unmounting or restarting the Shorts iframe
+  const togglePlayPause = useCallback(() => {
+    setIsPlaying((prev) => {
+      const next = !prev;
+      sendShortPlayerCommand(next ? 'playVideo' : 'pauseVideo');
+      setShowPlayStateFeedback(true);
+      setTimeout(() => setShowPlayStateFeedback(false), 650);
+      return next;
+    });
+  }, [sendShortPlayerCommand]);
+
+  // Immediately play the active pre-warmed iframe and pause all neighbors on swipe
+  useEffect(() => {
+    const entries = Object.entries(iframeRefsMap.current);
+    for (const [idxStr, frame] of entries) {
+      const idx = Number(idxStr);
+      if (idx === activeIndex) {
+        sendCommandToIframe(frame, isMutedRef.current ? 'mute' : 'unMute');
+        sendCommandToIframe(frame, 'playVideo');
+      } else {
+        sendCommandToIframe(frame, 'pauseVideo');
+        sendCommandToIframe(frame, 'mute');
+      }
+    }
+
+    // Retry play command shortly after swipe in case the warm iframe was still initializing
+    const activeShort = shorts[activeIndex];
+    const activeFrameKey = activeShort ? `${activeShort.youtubeId}-${reloadAttempt}` : '';
+    const t1 = setTimeout(() => {
+      const f = iframeRefsMap.current[activeIndex];
+      registerYouTubeIframeListener(f, activeIndex);
+      sendCommandToIframe(f, isMutedRef.current ? 'mute' : 'unMute');
+      sendCommandToIframe(f, 'playVideo');
+    }, 180);
+    const t2 = setTimeout(() => {
+      if (activeFrameKey) {
+        setReadyIframes((prev) => (prev[activeFrameKey] ? prev : { ...prev, [activeFrameKey]: true }));
+      }
+    }, 650);
+
+    return () => {
+      clearTimeout(t1);
+      clearTimeout(t2);
+    };
+  }, [activeIndex, reloadAttempt, shorts, sendCommandToIframe, registerYouTubeIframeListener]);
 
   const isAutoFetchingRef = useRef<boolean>(false);
   const queryRotationIndexRef = useRef<number>(0);
@@ -76,25 +210,6 @@ export const ShortsView: React.FC = () => {
     itemRefs.current = itemRefs.current.slice(0, shorts.length);
   }, [shorts.length]);
 
-  // Simulate smooth progress bar for active short
-  useEffect(() => {
-    if (!isPlaying) {
-      return;
-    }
-
-    const approxDurationMs = 25000;
-    const intervalTime = 200;
-    const step = (intervalTime / approxDurationMs) * 100;
-
-    const interval = setInterval(() => {
-      setProgressPercentage((prev) => (prev >= 100 ? 0 : prev + step));
-    }, intervalTime);
-
-    return () => {
-      clearInterval(interval);
-    };
-  }, [activeIndex, isPlaying]);
-
   // Handle intersection observer to detect which short is in focus
   useEffect(() => {
     const container = containerRef.current;
@@ -103,7 +218,7 @@ export const ShortsView: React.FC = () => {
     const observer = new IntersectionObserver(
       (entries) => {
         entries.forEach((entry) => {
-          if (entry.isIntersecting && entry.intersectionRatio >= 0.6) {
+          if (entry.isIntersecting && entry.intersectionRatio >= 0.5) {
             const index = Number(entry.target.getAttribute('data-index'));
             if (!isNaN(index)) {
               setActiveIndex(index);
@@ -114,7 +229,7 @@ export const ShortsView: React.FC = () => {
       },
       {
         root: container,
-        threshold: 0.6,
+        threshold: 0.5,
       }
     );
 
@@ -127,8 +242,9 @@ export const ShortsView: React.FC = () => {
     };
   }, [shorts]);
 
-  // Auto-fetch more shorts when near end of list
+  // Auto-fetch more shorts when near end of list (only for global FYP feed, not channel Shorts playlist)
   useEffect(() => {
+    if (isChannelShortsMode) return;
     if (activeIndex >= shorts.length - 3 && shorts.length > 0 && !isAutoFetchingRef.current) {
       isAutoFetchingRef.current = true;
       const nextQuery = TRENDING_QUERIES[queryRotationIndexRef.current % TRENDING_QUERIES.length];
@@ -140,27 +256,94 @@ export const ShortsView: React.FC = () => {
         }, 800);
       });
     }
-  }, [activeIndex, shorts.length, fetchShorts]);
+  }, [activeIndex, shorts.length, fetchShorts, isChannelShortsMode]);
 
-  // Scroll to index helper
-  const scrollToIndex = useCallback((index: number) => {
+  // Scroll directly inside the Shorts feed container (never scrolls outer window)
+  const scrollToIndex = useCallback((index: number, behavior: ScrollBehavior = 'smooth') => {
+    const container = containerRef.current;
     const target = itemRefs.current[index];
-    if (target) {
-      target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    if (container && target) {
+      container.scrollTo({ top: target.offsetTop, behavior });
+    } else if (target) {
+      target.scrollIntoView({ behavior, block: 'start' });
     }
   }, []);
 
   const handleNext = useCallback(() => {
-    if (activeIndex < shorts.length - 1) {
-      scrollToIndex(activeIndex + 1);
+    const current = activeIndexRef.current;
+    if (current < shorts.length - 1) {
+      const nextIdx = current + 1;
+      activeIndexRef.current = nextIdx;
+      setActiveIndex(nextIdx);
+      setIsPlaying(true);
+      scrollToIndex(nextIdx, 'smooth');
     }
-  }, [activeIndex, shorts.length, scrollToIndex]);
+  }, [shorts.length, scrollToIndex]);
 
   const handlePrev = useCallback(() => {
-    if (activeIndex > 0) {
-      scrollToIndex(activeIndex - 1);
+    const current = activeIndexRef.current;
+    if (current > 0) {
+      const prevIdx = current - 1;
+      activeIndexRef.current = prevIdx;
+      setActiveIndex(prevIdx);
+      setIsPlaying(true);
+      scrollToIndex(prevIdx, 'smooth');
     }
-  }, [activeIndex, scrollToIndex]);
+  }, [scrollToIndex]);
+
+  // Smooth desktop mouse-wheel & trackpad navigation (1 gesture = 1 Short, fixes mandatory snap-back lock)
+  const wheelLockUntilRef = useRef<number>(0);
+  const wheelAccumRef = useRef<number>(0);
+  const wheelResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isCommentsOpenRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    isCommentsOpenRef.current = Boolean(activeCommentsShort);
+  }, [activeCommentsShort]);
+
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+
+    const handleWheel = (e: WheelEvent) => {
+      if (isCommentsOpenRef.current) return;
+      if (Math.abs(e.deltaY) < Math.abs(e.deltaX)) return;
+
+      e.preventDefault();
+
+      const now = Date.now();
+      if (now < wheelLockUntilRef.current) {
+        return;
+      }
+
+      wheelAccumRef.current += e.deltaY;
+      if (wheelResetTimerRef.current) {
+        clearTimeout(wheelResetTimerRef.current);
+      }
+      wheelResetTimerRef.current = setTimeout(() => {
+        wheelAccumRef.current = 0;
+      }, 140);
+
+      if (Math.abs(wheelAccumRef.current) >= 24) {
+        const direction = wheelAccumRef.current > 0 ? 1 : -1;
+        wheelAccumRef.current = 0;
+        wheelLockUntilRef.current = now + 380;
+        if (direction > 0) {
+          handleNext();
+        } else {
+          handlePrev();
+        }
+      }
+    };
+
+    container.addEventListener('wheel', handleWheel, { passive: false });
+    return () => {
+      container.removeEventListener('wheel', handleWheel);
+      if (wheelResetTimerRef.current) {
+        clearTimeout(wheelResetTimerRef.current);
+      }
+    };
+  }, [handleNext, handlePrev, shorts.length]);
 
   // Keyboard navigation
   useEffect(() => {
@@ -172,66 +355,78 @@ export const ShortsView: React.FC = () => {
         e.preventDefault();
         handlePrev();
       } else if (e.key === 'm' || e.key === 'M') {
-        setIsMuted((prev) => !prev);
+        toggleMute();
       } else if (e.key === ' ' || e.key === 'k') {
         e.preventDefault();
-        setIsPlaying((prev) => !prev);
+        togglePlayPause();
       }
     };
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [handleNext, handlePrev]);
+  }, [handleNext, handlePrev, toggleMute, togglePlayPause]);
 
-  // Initial select or scroll to active video
+  // Initial jump directly to tapped Short ONCE per activeVideo change (never snaps back when more Shorts load)
+  const lastScrolledVideoKeyRef = useRef<string | null>(null);
   useEffect(() => {
-    if (activeVideo && shorts.length > 0) {
-      const idx = shorts.findIndex(
-        (s) => s.id === activeVideo.id || (s.youtubeId && s.youtubeId === activeVideo.youtubeId)
-      );
-      if (idx !== -1) {
-        scrollToIndex(idx);
-      }
+    if (!activeVideo || shorts.length === 0) return;
+    const videoKey = activeVideo.youtubeId || activeVideo.id;
+    if (lastScrolledVideoKeyRef.current === videoKey) return;
+
+    const idx = shorts.findIndex(
+      (s) => s.id === activeVideo.id || (s.youtubeId && s.youtubeId === activeVideo.youtubeId)
+    );
+    if (idx !== -1) {
+      const behavior: ScrollBehavior = lastScrolledVideoKeyRef.current ? 'smooth' : 'auto';
+      lastScrolledVideoKeyRef.current = videoKey;
+      scrollToIndex(idx, behavior);
     }
   }, [activeVideo, shorts, scrollToIndex]);
 
   // Initial fetch if empty
   useEffect(() => {
-    if (shorts.length === 0) {
+    if (!isChannelShortsMode && shorts.length === 0) {
       fetchShorts(undefined, false);
     }
-  }, [fetchShorts, shorts.length]);
+  }, [fetchShorts, shorts.length, isChannelShortsMode]);
 
-  // Resolve authentic YouTube owner for the active Short (replaces generic "Trending Creator")
+  // Resolve authentic YouTube owner for the active Short AND prefetch the next Short in background
   const activeShortYtId = shorts[activeIndex]?.youtubeId;
+  const nextShortYtId = shorts[activeIndex + 1]?.youtubeId;
   useEffect(() => {
-    if (!activeShortYtId || fetchedShortIdsRef.current.has(activeShortYtId)) return;
-    fetchedShortIdsRef.current.add(activeShortYtId);
+    const idsToFetch = [activeShortYtId, nextShortYtId].filter(
+      (id): id is string => Boolean(id) && !fetchedShortIdsRef.current.has(id!)
+    );
+    if (idsToFetch.length === 0) return;
 
     let cancelled = false;
-    fetch(`/api/youtube/details?videoId=${encodeURIComponent(activeShortYtId)}`)
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (!cancelled && data?.video) {
-          setResolvedShortOwners((prev) => ({
-            ...prev,
-            [activeShortYtId]: data.video,
-          }));
-        }
-      })
-      .catch(() => {});
+    idsToFetch.forEach((ytId) => {
+      fetchedShortIdsRef.current.add(ytId);
+      fetch(`/api/youtube/details?videoId=${encodeURIComponent(ytId)}`)
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
+          if (!cancelled && data?.video) {
+            setResolvedShortOwners((prev) => ({
+              ...prev,
+              [ytId]: data.video,
+            }));
+          }
+        })
+        .catch(() => {});
+    });
 
     return () => {
       cancelled = true;
     };
-  }, [activeShortYtId]);
+  }, [activeShortYtId, nextShortYtId]);
 
   const handleRefreshShorts = async () => {
+    clearShortsFeedOverride();
     setIsRefreshing(true);
     try {
       await fetchShorts(undefined, false);
       setActiveIndex(0);
-      scrollToIndex(0);
+      scrollToIndex(0, 'auto');
     } finally {
       setIsRefreshing(false);
     }
@@ -259,12 +454,7 @@ export const ShortsView: React.FC = () => {
     } else {
       lastTapTimeRef.current = clickTime;
       tapTimeoutRef.current = setTimeout(() => {
-        setIsPlaying((prev) => {
-          const next = !prev;
-          setShowPlayStateFeedback(true);
-          setTimeout(() => setShowPlayStateFeedback(false), 700);
-          return next;
-        });
+        togglePlayPause();
         lastTapTimeRef.current = 0;
       }, DOUBLE_TAP_THRESHOLD);
     }
@@ -279,31 +469,81 @@ export const ShortsView: React.FC = () => {
 
   return (
     <div className="relative w-full h-[calc(100dvh-3.5rem-3.25rem)] md:h-[calc(100dvh-3.5rem)] bg-black flex items-center justify-center overflow-hidden select-none">
-      {/* Top Floating Controls: Trending FYP Pill & Refresh Button */}
+      {/* Top Floating Controls: Channel Back Pill or Trending FYP Pill & Refresh Button */}
       <div className="absolute top-3 left-3 sm:left-6 z-30 flex items-center gap-2 pointer-events-auto">
-        <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/50 hover:bg-black/70 backdrop-blur-md border border-white/10 text-white text-xs font-semibold shadow-lg">
-          <Flame className="w-3.5 h-3.5 text-red-500 fill-red-500 animate-pulse" />
-          <span className="hidden sm:inline">Shorts FYP</span>
-        </div>
-        <button
-          id="refresh-shorts-btn"
-          onClick={handleRefreshShorts}
-          disabled={isRefreshing}
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/50 hover:bg-black/70 active:scale-95 backdrop-blur-md border border-white/10 text-white text-xs font-medium shadow-lg transition-all cursor-pointer"
-          title="Muat rekomendasi shorts baru"
-        >
-          <RefreshCw className={`w-3.5 h-3.5 text-red-400 ${isRefreshing ? 'animate-spin' : ''}`} />
-          <span className="hidden xs:inline">{isRefreshing ? 'Memuat...' : 'Acak Shorts'}</span>
-        </button>
+        {isChannelShortsMode && shortsFeedOverride ? (
+          <>
+            <button
+              id="shorts-back-to-channel-btn"
+              type="button"
+              onClick={() => {
+                const returnTo = shortsFeedOverride.returnView || 'channel';
+                clearShortsFeedOverride();
+                setCurrentView(returnTo);
+              }}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/65 hover:bg-black/85 active:scale-95 backdrop-blur-md border border-white/15 text-white text-xs font-semibold shadow-lg transition-all cursor-pointer"
+              title={`Kembali ke ${shortsFeedOverride.label}`}
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span className="max-w-[140px] sm:max-w-[200px] truncate">
+                {shortsFeedOverride.label}
+              </span>
+            </button>
+            <button
+              id="shorts-switch-fyp-btn"
+              type="button"
+              onClick={() => {
+                clearShortsFeedOverride();
+                setActiveIndex(0);
+                scrollToIndex(0, 'auto');
+              }}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/50 hover:bg-black/70 backdrop-blur-md border border-white/10 text-white text-xs font-medium shadow-lg transition-all cursor-pointer"
+              title="Beralih ke Shorts FYP"
+            >
+              <Flame className="w-3.5 h-3.5 text-red-500 fill-red-500" />
+              <span className="hidden sm:inline">Shorts FYP</span>
+            </button>
+          </>
+        ) : (
+          <>
+            <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/50 hover:bg-black/70 backdrop-blur-md border border-white/10 text-white text-xs font-semibold shadow-lg">
+              <Flame className="w-3.5 h-3.5 text-red-500 fill-red-500 animate-pulse" />
+              <span className="hidden sm:inline">Shorts FYP</span>
+            </div>
+            <button
+              id="refresh-shorts-btn"
+              onClick={handleRefreshShorts}
+              disabled={isRefreshing}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/50 hover:bg-black/70 active:scale-95 backdrop-blur-md border border-white/10 text-white text-xs font-medium shadow-lg transition-all cursor-pointer"
+              title="Muat rekomendasi shorts baru"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 text-red-400 ${isRefreshing ? 'animate-spin' : ''}`} />
+              <span className="hidden xs:inline">{isRefreshing ? 'Memuat...' : 'Acak Shorts'}</span>
+            </button>
+          </>
+        )}
       </div>
 
-      {/* Top Right Sound Toggle */}
-      <div className="absolute top-3 right-3 sm:right-6 z-30 pointer-events-auto">
+      {/* Top Right Quick Reload & Sound Toggle */}
+      <div className="absolute top-3 right-3 sm:right-6 z-30 flex items-center gap-2 pointer-events-auto">
+        <button
+          id="shorts-reload-current-btn"
+          onClick={(e) => {
+            e.stopPropagation();
+            setIsPlaying(true);
+            setReloadAttempt((prev) => prev + 1);
+          }}
+          aria-label="Muat ulang video Shorts"
+          title="Muat ulang video Shorts ini"
+          className="w-9 h-9 rounded-full bg-black/50 hover:bg-black/70 backdrop-blur-md text-white flex items-center justify-center transition-transform active:scale-90 border border-white/10 shadow-lg cursor-pointer"
+        >
+          <RotateCw className="w-4 h-4" />
+        </button>
         <button
           id="shorts-global-mute-btn"
           onClick={(e) => {
             e.stopPropagation();
-            setIsMuted((prev) => !prev);
+            toggleMute();
           }}
           aria-label={isMuted ? 'Unmute' : 'Mute'}
           className="w-9 h-9 rounded-full bg-black/50 hover:bg-black/70 backdrop-blur-md text-white flex items-center justify-center transition-transform active:scale-90 border border-white/10 shadow-lg cursor-pointer"
@@ -318,21 +558,30 @@ export const ShortsView: React.FC = () => {
 
       {/* Loading Skeleton */}
       {shorts.length === 0 ? (
-        <div className="w-full max-w-[420px] h-full sm:h-[88vh] sm:rounded-[var(--radius-card)] bg-neutral-900 flex flex-col items-center justify-center p-6 text-center animate-pulse shadow-2xl border border-[var(--border-default)]">
+        <div className="w-full max-w-[420px] h-full sm:h-[88vh] sm:rounded-[var(--radius-card)] bg-neutral-900 flex flex-col items-center justify-center p-6 text-center shadow-2xl border border-[var(--border-default)]">
           <div className="w-16 h-16 rounded-full bg-red-600/20 border border-red-500/30 flex items-center justify-center mb-4">
             <Flame className="w-8 h-8 text-red-500 animate-bounce" />
           </div>
           <h3 className="text-white font-bold text-base mb-1">Memuat YouTube Shorts...</h3>
-          <p className="text-neutral-400 text-xs max-w-xs">
+          <p className="text-neutral-400 text-xs max-w-xs mb-4">
             Mengambil video Shorts terbaru yang viral untuk Anda.
           </p>
+          <button
+            type="button"
+            onClick={handleRefreshShorts}
+            disabled={isRefreshing}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-red-600 hover:bg-red-700 text-white text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
+            <span>{isRefreshing ? 'Memuat...' : 'Coba Muat Ulang'}</span>
+          </button>
         </div>
       ) : (
-        /* Vertical Snap Feed Container */
+        /* Vertical Snap Feed Container (native touch-pan-y + wheel navigation, no CSS scroll-smooth lock) */
         <div
           ref={containerRef}
           id="shorts-vertical-feed"
-          className="w-full h-full overflow-y-scroll snap-y snap-mandatory scrollbar-none flex flex-col items-center"
+          className="relative w-full h-full overflow-y-scroll snap-y snap-mandatory scrollbar-none overscroll-y-contain touch-pan-y flex flex-col items-center"
         >
           {shorts.map((short, index) => {
             const isActive = index === activeIndex;
@@ -376,39 +625,82 @@ export const ShortsView: React.FC = () => {
                     className="relative w-full h-full cursor-pointer overflow-hidden flex items-center justify-center bg-black"
                     onClick={(e) => handleVideoTap(short, e)}
                   >
-                    {isActive ? (
+                    {Math.abs(index - activeIndex) <= 1 ? (
                       <div className="relative w-full h-full flex items-center justify-center overflow-hidden">
-                        {isPlaying ? (
-                          <div className="relative w-full h-full flex items-center justify-center overflow-hidden">
-                            <iframe
-                              src={`https://www.youtube.com/embed/${short.youtubeId}?autoplay=1&mute=${
-                                isMuted ? 1 : 0
-                              }&loop=1&playlist=${short.youtubeId}&controls=0&modestbranding=1&rel=0&playsinline=1&enablejsapi=1&iv_load_policy=3&disablekb=1`}
-                              title={short.title}
-                              className="w-full h-full scale-[1.38] md:scale-[1.34] object-cover pointer-events-none origin-center"
-                              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                            />
+                        {/* Instant Poster Backdrop (eliminates black screen while YouTube iframe initializes) */}
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={short.thumbnailUrl}
+                          alt={short.title}
+                          loading="eager"
+                          referrerPolicy="no-referrer"
+                          className="absolute inset-0 w-full h-full object-cover z-0"
+                          onError={(e) => {
+                            const target = e.currentTarget;
+                            if (short.youtubeId && !target.src.includes('hqdefault')) {
+                              target.src = `https://i.ytimg.com/vi/${short.youtubeId}/hqdefault.jpg`;
+                            }
+                          }}
+                        />
+
+                        {/* 3-Slot Warm IFrame Pool (prev, active, next): static src never reloads on swipe */}
+                        <iframe
+                          key={`short-frame-${short.youtubeId}-${reloadAttempt}`}
+                          ref={(el) => {
+                            iframeRefsMap.current[index] = el;
+                          }}
+                          src={`https://www.youtube.com/embed/${short.youtubeId}?autoplay=${
+                            index === initialStartIndex && reloadAttempt === 0 ? 1 : 0
+                          }&mute=1&loop=1&playlist=${short.youtubeId}&controls=0&modestbranding=1&rel=0&playsinline=1&enablejsapi=1&iv_load_policy=3&disablekb=1${
+                            typeof window !== 'undefined'
+                              ? `&origin=${encodeURIComponent(window.location.origin)}`
+                              : ''
+                          }`}
+                          title={short.title}
+                          referrerPolicy="strict-origin-when-cross-origin"
+                          onLoad={() => {
+                            const frameKey = `${short.youtubeId}-${reloadAttempt}`;
+                            setReadyIframes((prev) => ({ ...prev, [frameKey]: true }));
+                            const frame = iframeRefsMap.current[index];
+                            registerYouTubeIframeListener(frame, index);
+                            if (index === activeIndexRef.current) {
+                              sendCommandToIframe(frame, isMutedRef.current ? 'mute' : 'unMute');
+                              sendCommandToIframe(frame, 'playVideo');
+                            } else {
+                              // Keep pre-warmed neighbor paused and silent until user swipes to it
+                              sendCommandToIframe(frame, 'pauseVideo');
+                              sendCommandToIframe(frame, 'mute');
+                            }
+                          }}
+                          className={`relative z-10 w-full h-full scale-[1.38] md:scale-[1.34] object-cover pointer-events-none origin-center transition-opacity duration-200 ${
+                            isActive && readyIframes[`${short.youtubeId}-${reloadAttempt}`]
+                              ? 'opacity-100'
+                              : 'opacity-0'
+                          }`}
+                          allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                        />
+
+                        {/* Subtle buffering badge only while active iframe is still initializing */}
+                        {isActive && !readyIframes[`${short.youtubeId}-${reloadAttempt}`] && isPlaying && (
+                          <div className="absolute inset-0 z-20 flex items-center justify-center pointer-events-none">
+                            <div className="px-3 py-2 rounded-full bg-black/65 backdrop-blur-md border border-white/15 text-white text-xs font-medium flex items-center gap-2 shadow-lg">
+                              <Loader2 className="w-4 h-4 animate-spin text-red-500" />
+                              <span>Memuat Shorts...</span>
+                            </div>
                           </div>
-                        ) : (
-                          <div className="relative w-full h-full">
-                            <Image
-                              src={short.thumbnailUrl}
-                              alt={short.title}
-                              fill
-                              className="object-cover"
-                              sizes="(max-width: 768px) 100vw, 440px"
-                              referrerPolicy="no-referrer"
-                            />
-                            <div className="absolute inset-0 bg-black/30 backdrop-blur-xs flex items-center justify-center">
-                              <div className="w-16 h-16 rounded-full bg-black/60 backdrop-blur-md flex items-center justify-center text-white border border-white/20 shadow-xl">
-                                <Play className="w-8 h-8 fill-white translate-x-0.5" />
-                              </div>
+                        )}
+
+                        {/* Clean Pause Overlay (keeps iframe mounted so resuming continues at exact timestamp) */}
+                        {isActive && !isPlaying && (
+                          <div className="absolute inset-0 z-20 bg-black/30 backdrop-blur-[1px] flex items-center justify-center pointer-events-none">
+                            <div className="w-16 h-16 rounded-full bg-black/65 backdrop-blur-md flex items-center justify-center text-white border border-white/20 shadow-xl">
+                              <Play className="w-8 h-8 fill-white translate-x-0.5" />
                             </div>
                           </div>
                         )}
 
                         {/* Animated Play/Pause feedback popup */}
-                        {showPlayStateFeedback && (
+                        {isActive && showPlayStateFeedback && (
                           <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-30">
                             <div className="w-18 h-18 rounded-full bg-black/70 backdrop-blur-md flex items-center justify-center text-white border border-white/20 animate-in zoom-in-75 fade-in duration-150">
                               {isPlaying ? (
@@ -421,7 +713,7 @@ export const ShortsView: React.FC = () => {
                         )}
 
                         {/* Double tap glowing heart animation */}
-                        {doubleTapHeart?.id === short.id && (
+                        {isActive && doubleTapHeart?.id === short.id && (
                           <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-40">
                             <div className="text-red-500 animate-in zoom-in-50 fade-in duration-200">
                               <Heart className="w-24 h-24 fill-red-500 text-red-500 drop-shadow-[0_0_20px_rgba(239,68,68,0.8)] scale-110" />
@@ -436,7 +728,8 @@ export const ShortsView: React.FC = () => {
                           src={short.thumbnailUrl}
                           alt={short.title}
                           className="w-full h-full object-cover brightness-90"
-                          loading="lazy"
+                          loading={index <= activeIndex + 2 ? 'eager' : 'lazy'}
+                          referrerPolicy="no-referrer"
                           onError={(e) => {
                             const target = e.currentTarget;
                             if (short.youtubeId && !target.src.includes('hqdefault')) {
@@ -546,12 +839,12 @@ export const ShortsView: React.FC = () => {
                         <div className="w-full h-full rounded-full bg-black flex items-center justify-center overflow-hidden">
                           {/* eslint-disable-next-line @next/next/no-img-element */}
                           <img
-                            src={short.channelAvatar}
+                            src={shortAvatar}
                             alt="Sound track avatar"
                             className="w-full h-full object-cover"
                             referrerPolicy="no-referrer"
                             onError={(e) => {
-                              e.currentTarget.src = `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(short.channelTitle || 'YT')}`;
+                              e.currentTarget.src = `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(owner.channelTitle || 'YT')}`;
                             }}
                           />
                         </div>
@@ -561,9 +854,9 @@ export const ShortsView: React.FC = () => {
 
                   {/* 
                     Bottom Video Metadata Overlay (Authentic YouTube Shorts):
-                    Channel Info, Subscribe Pill, Title/Hashtags, Audio Track, and Red Progress Bar
+                    Channel Info, Subscribe Pill, Title/Hashtags, Audio Track, and Interactive Scrubber
                   */}
-                  <div className="absolute inset-x-0 bottom-0 z-20 pt-20 pb-3 px-3.5 sm:px-4 bg-gradient-to-t from-black/95 via-black/60 to-transparent text-white pointer-events-none">
+                  <div className="absolute inset-x-0 bottom-0 z-20 pt-20 pb-6 px-3.5 sm:px-4 bg-gradient-to-t from-black/95 via-black/60 to-transparent text-white pointer-events-none">
                     {/* Channel Row (Authentic YouTube Account) */}
                     <div className="flex items-center gap-2 mb-2 pointer-events-auto flex-wrap">
                       <div
@@ -661,19 +954,24 @@ export const ShortsView: React.FC = () => {
                       <Music2 className="w-3.5 h-3.5 text-white shrink-0 animate-pulse" />
                       <div className="overflow-hidden whitespace-nowrap w-full">
                         <span className="inline-block truncate">
-                          Suara asli - {short.channelTitle}
+                          Suara asli - {owner.channelTitle}
                         </span>
                       </div>
                     </div>
                   </div>
 
-                  {/* Red Playback Progress Bar at the very bottom */}
-                  <div className="absolute bottom-0 left-0 right-0 h-[2.5px] bg-white/20 z-30 overflow-hidden">
-                    <div
-                      className="h-full bg-red-600 transition-all duration-300 ease-linear"
-                      style={{ width: `${isActive && isPlaying ? progressPercentage : 0}%` }}
+                  {/* Interactive Red YouTube Shorts Scrubber / Seek Bar */}
+                  {isActive ? (
+                    <ShortsScrubberBar
+                      key={`scrubber-${short.youtubeId}-${reloadAttempt}`}
+                      iframeIndex={index}
+                      fallbackDurationSeconds={parseDurationToSeconds(short.duration) || 45}
+                      isPlaying={isPlaying}
+                      onSeek={handleSeekActiveShort}
                     />
-                  </div>
+                  ) : (
+                    <div className="absolute bottom-1.5 left-2.5 right-2.5 h-[3px] rounded-full bg-white/20 z-30 pointer-events-none" />
+                  )}
                 </div>
               </div>
             );

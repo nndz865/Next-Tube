@@ -172,7 +172,9 @@ const VideoCardComponent: React.FC<VideoCardProps> = ({ video, priority = false 
     };
 
     update();
-    const interval = setInterval(update, 1000);
+    // Tick every 10s once stream elapsed exceeds 60s to avoid unnecessary 1/sec card re-renders
+    const initialElapsed = Math.max(0, Math.floor((Date.now() - startTime) / 1000));
+    const interval = setInterval(update, initialElapsed >= 60 ? 10000 : 1000);
     return () => clearInterval(interval);
   }, [isLive, video.id, video.uploadedAt]);
 
@@ -183,13 +185,13 @@ const VideoCardComponent: React.FC<VideoCardProps> = ({ video, priority = false 
   return (
     <div
       id={`video-card-${video.id}`}
-      className="flex flex-col group cursor-pointer transition-transform duration-200"
+      className="cv-card flex flex-col group cursor-pointer transition-transform duration-200 ease-out active:scale-[0.985]"
     >
       {/* Thumbnail Box */}
       <div
         className={`relative w-full aspect-video rounded-[var(--radius-card)] overflow-hidden bg-gray-200 dark:bg-gray-900 ${
           isCompact ? 'mb-2' : 'mb-3'
-        } border border-[var(--border-default)] group-hover:shadow-md transition-all`}
+        } border border-[var(--border-default)] group-hover:shadow-md transition-shadow duration-200`}
         onClick={() => playVideoById(video.id, video)}
       >
         <SmoothThumbnail
@@ -198,7 +200,7 @@ const VideoCardComponent: React.FC<VideoCardProps> = ({ video, priority = false 
           alt={displayTitle || video.title}
           youtubeId={video.youtubeId}
           priority={priority}
-          className="group-hover:scale-105 transition-transform duration-300"
+          className="will-change-transform group-hover:scale-104 transition-transform duration-300 ease-out"
         />
 
         {/* Play Overlay icon on hover */}

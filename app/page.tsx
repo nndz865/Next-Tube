@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect } from 'react';
 import dynamic from 'next/dynamic';
 import { Loader2 } from 'lucide-react';
 import { Navbar } from '@/components/Navbar/Navbar';
@@ -91,13 +91,32 @@ export default function Home() {
   const isChannelMode = currentView === 'channel';
   const showMiniPlayer = Boolean(activeVideo) && !isWatchMode && !isMiniPlayerDismissed;
 
+  // Idle preload high-frequency view chunks so clicking a video, channel, or Shorts feels instant
+  useEffect(() => {
+    const preload = () => {
+      void import('@/components/Watch/WatchPage');
+      void import('@/components/Shorts/ShortsView');
+      void import('@/components/Channel/ChannelView');
+    };
+    const w = window as unknown as {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof w.requestIdleCallback === 'function') {
+      const id = w.requestIdleCallback(preload, { timeout: 2500 });
+      return () => w.cancelIdleCallback?.(id);
+    }
+    const timer = window.setTimeout(preload, 1200);
+    return () => window.clearTimeout(timer);
+  }, []);
+
   return (
     <div className="flex flex-col min-h-screen bg-[var(--bg-main)] text-[var(--text-primary)] selection:bg-[var(--accent)] selection:text-white">
       {/* Top Navigation Bar */}
       <Navbar />
 
       {/* Main Container */}
-      <div className="flex flex-1 overflow-hidden">
+      <div className="flex flex-1 min-w-0">
         {/* Sidebar (Full / Mini on desktop, Drawer on mobile) */}
         <Sidebar />
 
@@ -106,27 +125,37 @@ export default function Home() {
           className={`flex-1 min-w-0 ${
             isShortsMode
               ? 'overflow-hidden pb-13 md:pb-0 h-[calc(100dvh-3.5rem)]'
-              : 'overflow-y-auto pb-16 md:pb-0'
+              : 'pb-16 md:pb-0'
           }`}
         >
           {isWatchMode ? (
-            <WatchPage />
+            <div key={`view-watch-${activeVideo?.id}`} className="view-enter">
+              <WatchPage />
+            </div>
           ) : isShortsMode ? (
             <ShortsView />
           ) : isSubscriptionsMode ? (
-            <SubscriptionsView />
+            <div key="view-subscriptions" className="view-enter">
+              <SubscriptionsView />
+            </div>
           ) : isLibraryMode ? (
-            <LibraryView />
+            <div key="view-library" className="view-enter">
+              <LibraryView />
+            </div>
           ) : isSettingsMode ? (
-            <SettingsView />
+            <div key="view-settings" className="view-enter">
+              <SettingsView />
+            </div>
           ) : isChannelMode ? (
-            <ChannelView />
+            <div key="view-channel" className="view-enter">
+              <ChannelView />
+            </div>
           ) : (
-            <>
+            <div key={`view-feed-${currentView}`} className="view-enter">
               {currentView === 'home' && <CategoryBar />}
               {currentView === 'home' && <OnboardingBanner />}
               <VideoGrid />
-            </>
+            </div>
           )}
         </main>
       </div>

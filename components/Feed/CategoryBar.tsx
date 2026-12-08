@@ -16,7 +16,7 @@ import {
 import { useApp } from '@/context/AppContext';
 import { CATEGORIES } from '@/data/videos';
 
-export const CategoryBar: React.FC = () => {
+export const CategoryBar: React.FC = React.memo(() => {
   const {
     selectedCategory,
     setSelectedCategory,
@@ -74,7 +74,7 @@ export const CategoryBar: React.FC = () => {
 
   useEffect(() => {
     updateScrollArrows();
-    window.addEventListener('resize', updateScrollArrows);
+    window.addEventListener('resize', updateScrollArrows, { passive: true });
     return () => window.removeEventListener('resize', updateScrollArrows);
   }, [updateScrollArrows, visibleCategories.length]);
 
@@ -150,7 +150,7 @@ export const CategoryBar: React.FC = () => {
   const recentKeywords = useMemo(() => searchHistory.slice(0, 8), [searchHistory]);
 
   return (
-    <div className="sticky top-0 z-20 bg-[var(--bg-main)]/95 backdrop-blur-md border-b border-[var(--border-default)] transition-colors">
+    <div className="sticky top-14 z-20 bg-[var(--bg-main)]/95 backdrop-blur-md border-b border-[var(--border-default)] transition-colors">
       {/* Primary Category Navigation Row */}
       <div className="relative flex items-center py-2 px-3 sm:px-4">
         {/* Scroll Left Button */}
@@ -171,7 +171,7 @@ export const CategoryBar: React.FC = () => {
           onScroll={updateScrollArrows}
           role="tablist"
           aria-label="Video categories"
-          className="flex items-center gap-2 overflow-x-auto no-scrollbar py-0.5 scroll-smooth flex-1"
+          className="flex items-center gap-2 overflow-x-auto overscroll-x-contain no-scrollbar py-0.5 scroll-smooth flex-1"
           style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
         >
           {visibleCategories.map((category, idx) => {
@@ -340,7 +340,7 @@ export const CategoryBar: React.FC = () => {
 
       {/* Recently Searched Keywords Strip (Quick re-discovery when user has search history) */}
       {recentKeywords.length > 0 && !searchQuery.trim() && (
-        <div className="flex items-center gap-2 px-3 sm:px-4 pb-2 overflow-x-auto no-scrollbar">
+        <div className="flex items-center gap-2 px-3 sm:px-4 pb-2 overflow-x-auto overscroll-x-contain no-scrollbar">
           <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-gray-500 dark:text-gray-400 shrink-0">
             <Clock className="w-3 h-3" />
             <span>Recent:</span>
@@ -374,4 +374,6 @@ export const CategoryBar: React.FC = () => {
       )}
     </div>
   );
-};
+});
+
+CategoryBar.displayName = 'CategoryBar';

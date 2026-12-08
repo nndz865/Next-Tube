@@ -416,7 +416,7 @@ export const Sidebar: React.FC = () => {
       {/* DESKTOP SIDEBAR */}
       {!isSidebarOpen ? (
         /* MINI SIDEBAR (desktop collapsed) */
-        <aside className="hidden md:flex flex-col items-center w-18 shrink-0 py-3 bg-[var(--bg-main)] border-r border-[var(--border-default)] select-none z-30 transition-all">
+        <aside className="hidden md:flex flex-col items-center w-18 shrink-0 sticky top-14 h-[calc(100vh-3.5rem)] py-3 bg-[var(--bg-main)] border-r border-[var(--border-default)] select-none z-30 transition-all">
           {[
             { icon: Home, label: 'Home', view: 'home' as PageView },
             { customIcon: ShortsIcon, label: 'Shorts', view: 'shorts' as PageView },
@@ -456,7 +456,7 @@ export const Sidebar: React.FC = () => {
         /* FULL DESKTOP SIDEBAR */
         <aside
           style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
-          className="hidden md:block w-60 shrink-0 h-[calc(100vh-3.5rem)] overflow-y-auto bg-[var(--bg-main)] border-r border-[var(--border-default)] py-3 px-2 select-none z-30 [&::-webkit-scrollbar]:hidden"
+          className="hidden md:block w-60 shrink-0 sticky top-14 h-[calc(100vh-3.5rem)] overflow-y-auto overscroll-y-contain bg-[var(--bg-main)] border-r border-[var(--border-default)] py-3 px-2 select-none z-30 [&::-webkit-scrollbar]:hidden"
         >
           {sidebarContent}
         </aside>

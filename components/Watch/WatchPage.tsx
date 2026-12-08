@@ -45,20 +45,22 @@ import {
 import { Surface } from '@/components/common';
 import { PLAYBACK_RATES } from '@/lib/shortcuts';
 
+const viewsNumberFormatter = new Intl.NumberFormat();
+
 const RelatedVideoRow: React.FC<{
   video: Video;
   onPlay: (video: Video) => void;
   onAddToQueue: (video: Video) => void;
   isQueued: boolean;
   onOpenChannel: (channelTitle: string, channelAvatar: string) => void;
-}> = ({ video, onPlay, onAddToQueue, isQueued, onOpenChannel }) => {
+}> = React.memo(({ video, onPlay, onAddToQueue, isQueued, onOpenChannel }) => {
   const { title: displayTitle, thumbnailUrl: displayThumbnail } = useDeArrow(video);
 
   return (
     <div
       id={`related-video-${video.id}`}
       onClick={() => onPlay(video)}
-      className="flex gap-3 group cursor-pointer p-1.5 rounded-xl hover:bg-gray-100 dark:hover:bg-[#202020] transition-colors relative"
+      className="cv-row flex gap-3 group cursor-pointer p-1.5 rounded-xl hover:bg-gray-100 dark:hover:bg-[#202020] active:scale-[0.99] transition-[background-color,transform] duration-150 relative"
     >
       {/* Mini thumbnail */}
       <div className="relative w-40 aspect-video rounded-lg overflow-hidden bg-black shrink-0">
@@ -66,7 +68,9 @@ const RelatedVideoRow: React.FC<{
         <img
           src={displayThumbnail || video.thumbnailUrl}
           alt={displayTitle || video.title}
-          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
+          loading="lazy"
+          decoding="async"
+          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200 will-change-transform"
           referrerPolicy="no-referrer"
           onError={(e) => {
             const target = e.currentTarget;
@@ -109,7 +113,7 @@ const RelatedVideoRow: React.FC<{
           {video.verified && <CheckCircle2 className="w-3 h-3 shrink-0 text-gray-500 fill-gray-400/20" />}
         </div>
         <span className="text-[11px] text-gray-500 dark:text-gray-400 mt-0.5">
-          {new Intl.NumberFormat().format(video.views)} views • {video.uploadedAt}
+          {viewsNumberFormatter.format(video.views)} views • {video.uploadedAt}
         </span>
       </div>
 
@@ -132,7 +136,9 @@ const RelatedVideoRow: React.FC<{
       </button>
     </div>
   );
-};
+});
+
+RelatedVideoRow.displayName = 'RelatedVideoRow';
 
 // Helper to format subscriber count accurately
 const formatSubscriberCount = (subText: string | undefined): string => {
@@ -1033,7 +1039,7 @@ export const WatchPage: React.FC = () => {
                         <div
                           key={`watch-ch-vid-${cv.youtubeId}`}
                           onClick={() => playVideoById(cv.id, cv)}
-                          className={`group cursor-pointer rounded-xl overflow-hidden border transition-all flex flex-col ${
+                          className={`cv-card group cursor-pointer rounded-xl overflow-hidden border transition-[border-color,transform] duration-150 active:scale-[0.985] flex flex-col ${
                             isCurrent
                               ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
                               : 'border-[var(--border-default)] bg-[var(--bg-secondary)] hover:border-gray-400 dark:hover:border-[#444]'

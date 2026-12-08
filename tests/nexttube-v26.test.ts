@@ -51,6 +51,11 @@ import {
   resolveAuthenticVideoOwner,
   isPlaceholderChannelTitle,
 } from '@/lib/youtube-owner';
+import {
+  formatShortTime,
+  computeSeekSeconds,
+  parseYouTubeIframeMessage,
+} from '@/lib/shorts-player';
 import type { Video } from '@/types';
 
 function makeVideo(overrides: Partial<Video> = {}): Video {
@@ -611,4 +616,40 @@ test('Authentic YouTube owner resolution extracts @handle, UC channel ID, canoni
   assert.equal(resolved.channelHandle, '@RickAstleyYT');
   assert.equal(resolved.channelUrl, 'https://www.youtube.com/@RickAstleyYT');
   assert.equal(resolved.verified, true);
+});
+
+test('Shorts scrubber player helpers format time, clamp seek bounds, and parse YouTube infoDelivery messages', () => {
+  assert.equal(formatShortTime(0), '0:00');
+  assert.equal(formatShortTime(9.8), '0:09');
+  assert.equal(formatShortTime(65), '1:05');
+  assert.equal(formatShortTime(-5), '0:00');
+
+  assert.equal(computeSeekSeconds(0.5, 50), 25);
+  assert.equal(computeSeekSeconds(-0.2, 50), 0);
+  assert.equal(computeSeekSeconds(1.5, 50), 50);
+  assert.equal(computeSeekSeconds(0.5, 0), 0);
+
+  const parsed = parseYouTubeIframeMessage(
+    JSON.stringify({
+      event: 'infoDelivery',
+      id: 2,
+      info: {
+        currentTime: 14.25,
+        duration: 48,
+        videoLoadedFraction: 0.72,
+        playerState: 1,
+      },
+    })
+  );
+  assert.deepEqual(parsed, {
+    iframeId: 2,
+    currentTime: 14.25,
+    duration: 48,
+    loadedFraction: 0.72,
+    playerState: 1,
+  });
+
+  // Ignore unrelated or malformed messages
+  assert.equal(parseYouTubeIframeMessage('not-json'), null);
+  assert.equal(parseYouTubeIframeMessage(JSON.stringify({ event: 'other', info: {} })), null);
 });

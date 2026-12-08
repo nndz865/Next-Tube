@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useDeferredValue, useCallback } from 'react';
 import {
   Video as VideoIcon,
   Search,
@@ -79,6 +79,7 @@ export const VideoGrid: React.FC<VideoGridProps> = ({
   const [sortBy, setSortBy] = useState<LibrarySortOption>('recent');
   const [durationFilter, setDurationFilter] = useState<DurationFilter>('all');
   const [localFilterText, setLocalFilterText] = useState<string>('');
+  const deferredLocalFilterText = useDeferredValue(localFilterText);
 
   const isCompact = personalization.density === 'compact';
   const gridColsClass = isCompact
@@ -92,40 +93,54 @@ export const VideoGrid: React.FC<VideoGridProps> = ({
     currentView === 'liked' ||
     currentView === 'trending';
 
-  // Video resolver for saved lists (history, watch later, liked)
-  const resolveVideo = (id: string): Video | undefined => {
-    if (savedVideosMap && savedVideosMap[id]) return savedVideosMap[id];
-    const inVideos = videos.find((v) => v.id === id);
-    if (inVideos) return inVideos;
-    const inShorts = shorts?.find((s) => s.id === id);
-    if (inShorts) return inShorts;
-    const inSearch = searchResults?.find((s) => s.id === id);
-    if (inSearch) return inSearch;
-    if (id.startsWith('yt-')) {
-      const rawId = id.replace(/^yt-/, '');
-      return {
-        id,
-        youtubeId: rawId,
-        title: 'YouTube Video',
-        description: 'Watch video seamlessly on NextTube.',
-        channelTitle: 'YouTube Creator',
-        channelId: `c-${rawId}`,
-        channelAvatar: `https://picsum.photos/seed/${rawId}/100/100`,
-        subscriberCount: '100K+',
-        verified: true,
-        thumbnailUrl: `https://i.ytimg.com/vi/${rawId}/hqdefault.jpg`,
-        views: 25000,
-        likes: 1200,
-        dislikes: 10,
-        uploadedAt: 'Recently',
-        duration: '10:00',
-        category: 'YouTube',
-        tags: ['YouTube', 'Video'],
-        commentsCount: 20,
-      };
+  // O(1) lookup index for saved lists (history, watch later, liked)
+  const videoLookupMap = useMemo(() => {
+    const map = new Map<string, Video>();
+    if (searchResults) {
+      for (const v of searchResults) map.set(v.id, v);
     }
-    return undefined;
-  };
+    if (shorts) {
+      for (const s of shorts) map.set(s.id, s);
+    }
+    for (const v of videos) {
+      map.set(v.id, v);
+    }
+    return map;
+  }, [videos, shorts, searchResults]);
+
+  // Video resolver for saved lists (history, watch later, liked)
+  const resolveVideo = useCallback(
+    (id: string): Video | undefined => {
+      if (savedVideosMap && savedVideosMap[id]) return savedVideosMap[id];
+      const found = videoLookupMap.get(id);
+      if (found) return found;
+      if (id.startsWith('yt-')) {
+        const rawId = id.replace(/^yt-/, '');
+        return {
+          id,
+          youtubeId: rawId,
+          title: 'YouTube Video',
+          description: 'Watch video seamlessly on NextTube.',
+          channelTitle: 'YouTube Creator',
+          channelId: `c-${rawId}`,
+          channelAvatar: `https://picsum.photos/seed/${rawId}/100/100`,
+          subscriberCount: '100K+',
+          verified: true,
+          thumbnailUrl: `https://i.ytimg.com/vi/${rawId}/hqdefault.jpg`,
+          views: 25000,
+          likes: 1200,
+          dislikes: 10,
+          uploadedAt: 'Recently',
+          duration: '10:00',
+          category: 'YouTube',
+          tags: ['YouTube', 'Video'],
+          commentsCount: 20,
+        };
+      }
+      return undefined;
+    },
+    [savedVideosMap, videoLookupMap]
+  );
 
   // Filter logic
   let displayedVideos: Video[] = [...videos];
@@ -300,7 +315,7 @@ export const VideoGrid: React.FC<VideoGridProps> = ({
   // Apply interactive sort & filter controls on search, history, watchLater, liked, trending views
   if (supportsSortFilter) {
     displayedVideos = sortAndFilterVideos(displayedVideos, {
-      query: localFilterText,
+      query: deferredLocalFilterText,
       sortBy,
       durationFilter,
     });

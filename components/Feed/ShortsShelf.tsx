@@ -13,8 +13,8 @@ interface ShortsShelfProps {
   shorts: Video[];
 }
 
-export const ShortsShelf: React.FC<ShortsShelfProps> = ({ shorts }) => {
-  const { setCurrentView, setActiveVideo, fetchShorts } = useApp();
+export const ShortsShelf: React.FC<ShortsShelfProps> = React.memo(({ shorts }) => {
+  const { openShortVideo, fetchShorts } = useApp();
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [canScrollLeft, setCanScrollLeft] = useState(false);
@@ -47,8 +47,7 @@ export const ShortsShelf: React.FC<ShortsShelfProps> = ({ shorts }) => {
   };
 
   const handleOpenShort = (short: Video) => {
-    setActiveVideo(short);
-    setCurrentView('shorts');
+    openShortVideo(short);
   };
 
   if (!shorts || shorts.length === 0) return null;
@@ -111,7 +110,7 @@ export const ShortsShelf: React.FC<ShortsShelfProps> = ({ shorts }) => {
       <div
         ref={scrollContainerRef}
         onScroll={checkScrollButtons}
-        className="flex gap-3 overflow-x-auto pb-2 pt-1 no-scrollbar snap-x snap-mandatory scroll-smooth"
+        className="flex gap-3 overflow-x-auto overscroll-x-contain pb-2 pt-1 no-scrollbar snap-x snap-mandatory scroll-smooth"
       >
         {displayShorts.map((short, index) => {
           const hasViews = typeof short.views === 'number' && short.views > 0;
@@ -121,7 +120,7 @@ export const ShortsShelf: React.FC<ShortsShelfProps> = ({ shorts }) => {
               id={`home-short-item-${short.id || index}`}
               type="button"
               onClick={() => handleOpenShort(short)}
-              className="group relative shrink-0 w-[148px] sm:w-[172px] md:w-[190px] lg:w-[205px] aspect-[9/16] rounded-xl overflow-hidden cursor-pointer snap-start bg-neutral-900 border border-[var(--border-subtle)] text-left select-none"
+              className="group relative shrink-0 w-[148px] sm:w-[172px] md:w-[190px] lg:w-[205px] aspect-[9/16] rounded-xl overflow-hidden cursor-pointer snap-start bg-neutral-900 border border-[var(--border-subtle)] text-left select-none active:scale-[0.98] transition-transform duration-150"
             >
               <SmoothThumbnail
                 src={short.thumbnailUrl}
@@ -155,4 +154,6 @@ export const ShortsShelf: React.FC<ShortsShelfProps> = ({ shorts }) => {
       </div>
     </section>
   );
-};
+});
+
+ShortsShelf.displayName = 'ShortsShelf';
