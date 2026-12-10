@@ -1596,10 +1596,12 @@ export const LibraryView: React.FC = () => {
           </section>
         </div>
       )}
-      <DeviceSyncModal
-        isOpen={isDeviceSyncOpen}
-        onClose={() => setIsDeviceSyncOpen(false)}
-      />
+      {isDeviceSyncOpen && (
+        <DeviceSyncModal
+          isOpen={isDeviceSyncOpen}
+          onClose={() => setIsDeviceSyncOpen(false)}
+        />
+      )}
     </div>
   );
 };

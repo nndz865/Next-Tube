@@ -2172,10 +2172,12 @@ export const SettingsView: React.FC = () => {
         renderSubSection()
       )}
 
-      <DeviceSyncModal
-        isOpen={isDeviceSyncOpen}
-        onClose={() => setIsDeviceSyncOpen(false)}
-      />
+      {isDeviceSyncOpen && (
+        <DeviceSyncModal
+          isOpen={isDeviceSyncOpen}
+          onClose={() => setIsDeviceSyncOpen(false)}
+        />
+      )}
     </div>
   );
 };
