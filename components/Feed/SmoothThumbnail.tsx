@@ -22,8 +22,18 @@ export const SmoothThumbnail: React.FC<SmoothThumbnailProps> = ({
   priority = false,
 }) => {
   const initialSrc = src || fallbackSrc || '';
-  const [errorStep, setErrorStep] = useState<number>(0);
-  const [isLoaded, setIsLoaded] = useState<boolean>(false);
+  const [imgState, setImgState] = useState<{
+    src: string;
+    errorStep: number;
+    isLoaded: boolean;
+  }>({
+    src: initialSrc,
+    errorStep: 0,
+    isLoaded: false,
+  });
+
+  const errorStep = imgState.src === initialSrc ? imgState.errorStep : 0;
+  const isLoaded = imgState.src === initialSrc ? imgState.isLoaded : false;
 
   let displaySrc: string | null = initialSrc;
   if (errorStep === 1) {
@@ -37,7 +47,14 @@ export const SmoothThumbnail: React.FC<SmoothThumbnailProps> = ({
   }
 
   const handleError = () => {
-    setErrorStep((prev) => (prev < 3 ? prev + 1 : 3));
+    setImgState((prev) => {
+      const currentStep = prev.src === initialSrc ? prev.errorStep : 0;
+      return {
+        src: initialSrc,
+        errorStep: currentStep < 3 ? currentStep + 1 : 3,
+        isLoaded: false,
+      };
+    });
   };
 
   return (
@@ -55,7 +72,13 @@ export const SmoothThumbnail: React.FC<SmoothThumbnailProps> = ({
         <img
           src={displaySrc}
           alt={alt}
-          onLoad={() => setIsLoaded(true)}
+          onLoad={() =>
+            setImgState((prev) => ({
+              src: initialSrc,
+              errorStep: prev.src === initialSrc ? prev.errorStep : 0,
+              isLoaded: true,
+            }))
+          }
           onError={handleError}
           loading={priority ? 'eager' : 'lazy'}
           decoding="async"

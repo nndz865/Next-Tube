@@ -92,6 +92,7 @@ interface AppContextType {
   activeVideo: Video | null;
   setActiveVideo: (video: Video | null) => void;
   playVideoById: (id: string, fallbackVideo?: Video) => void;
+  updateVideoMetadata: (videoId: string, partial: Partial<Video>) => void;
   playDirectYouTubeVideo: (youtubeIdOrUrl: string) => Promise<void>;
   addNewVideo: (video: Omit<Video, 'id' | 'views' | 'likes' | 'dislikes' | 'uploadedAt' | 'commentsCount'>) => void;
   searchYouTube: (query: string, filters?: SearchFilterParams) => Promise<Video[]>;
@@ -105,6 +106,7 @@ interface AppContextType {
   togglePlayerPlay: () => void;
   playerCurrentTime: number;
   setPlayerCurrentTime: React.Dispatch<React.SetStateAction<number>>;
+  livePlayerTimeRef: React.MutableRefObject<number>;
   playerDuration: number;
   setPlayerDuration: React.Dispatch<React.SetStateAction<number>>;
 
@@ -126,7 +128,7 @@ interface AppContextType {
   activeChannel: Channel | null;
   setActiveChannel: (channel: Channel | null) => void;
   openChannel: (channelOrTitle: Channel | string, fallbackAvatar?: string, channelId?: string, handle?: string) => void;
-  updateChannelInState: (updated: Channel) => void;
+  updateChannelInState: (updated: Channel, previousId?: string) => void;
   minimizeWatchToPopUp: () => void;
 
   selectedCategory: string;
@@ -202,7 +204,7 @@ interface AppContextType {
 
   channels: Channel[];
   subscribedChannelIds: string[];
-  toggleSubscribe: (channelId: string) => void;
+  toggleSubscribe: (channelId: string, aliasChannelId?: string) => void;
 
   likedVideoIds: string[];
   dislikedVideoIds: string[];
@@ -242,7 +244,7 @@ interface AppContextType {
 
   isLoadingVideos: boolean;
   setIsLoadingVideos: (loading: boolean) => void;
-  fetchTrendingVideos: (forceRefresh?: boolean, category?: string) => Promise<void>;
+  fetchTrendingVideos: (isSilent?: boolean, category?: string, forceRefresh?: boolean) => Promise<void>;
   loadMoreVideos: () => Promise<void>;
   isFetchingMore: boolean;
 
@@ -365,6 +367,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
   const [isMiniPlayerDismissed, setIsMiniPlayerDismissed] = useState<boolean>(false);
   const [isPlayerPlaying, setIsPlayerPlaying] = useState<boolean>(true);
   const [playerCurrentTime, setPlayerCurrentTime] = useState<number>(0);
+  const livePlayerTimeRef = useRef<number>(0);
   const [playerDuration, setPlayerDuration] = useState<number>(0);
   const [channels, setChannels] = useState<Channel[]>(INITIAL_CHANNELS);
   const [subscribedChannelIds, setSubscribedChannelIds] = useState<string[]>([
@@ -386,7 +389,12 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
   const [isUploadModalOpen, setIsUploadModalOpen] = useState<boolean>(false);
   const [isLoadingVideos, setIsLoadingVideos] = useState<boolean>(true);
   const [isFetchingMore, setIsFetchingMore] = useState<boolean>(false);
-  const [recommendationPage, setRecommendationPage] = useState<number>(1);
+  const [recPageState, setRecPageState] = useState<{ category: string; page: number }>({
+    category: 'All',
+    page: 1,
+  });
+  const recommendationPage =
+    recPageState.category === selectedCategory ? recPageState.page : 1;
   const [shareModalVideo, setShareModalVideo] = useState<Video | null>(null);
   const [readNotificationIds, setReadNotificationIds] = useState<string[]>([]);
   const [dismissedNotificationIds, setDismissedNotificationIds] = useState<string[]>([]);
@@ -576,6 +584,8 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
                 commentsCount: 0,
               };
               setActiveVideo(initialVid);
+              setHistoryVideoIds((prev) => [initialVid.id, ...prev.filter((h) => h !== initialVid.id)]);
+              setSavedVideosMap((prev) => (prev[initialVid.id] ? prev : { ...prev, [initialVid.id]: initialVid }));
               setIsMiniPlayerDismissed(false);
               setIsPlayerPlaying(true);
               setCurrentView('watch');
@@ -597,7 +607,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
                   title: fallbackTitle,
                   avatar: `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(fallbackTitle)}`,
                   banner: '',
-                  handle: chParam.startsWith('@') ? chParam : `@${fallbackTitle.replace(/\s+/g, '').toLowerCase()}`,
+                  handle: chParam.startsWith('@') ? chParam : '',
                   subscribers: '',
                   verified: false,
                   isSubscribed: subs.includes(chParam),
@@ -966,61 +976,57 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
   }, []);
 
   const deduplicateLibrary = useCallback((): number => {
-    let removed = 0;
+    const nextWatchLater = deduplicateListByYoutubeId(watchLaterIds, savedVideosMap);
+    const nextLiked = deduplicateListByYoutubeId(likedVideoIds, savedVideosMap);
+    const nextHistory = deduplicateListByYoutubeId(historyVideoIds, savedVideosMap);
 
-    setWatchLaterIds((prev) => {
-      const next = deduplicateListByYoutubeId(prev, savedVideosMap);
-      removed += prev.length - next.length;
-      return next;
+    let removed =
+      (watchLaterIds.length - nextWatchLater.length) +
+      (likedVideoIds.length - nextLiked.length) +
+      (historyVideoIds.length - nextHistory.length);
+
+    const nextPlaylists = playlists.map((p) => {
+      const nextIds = deduplicateListByYoutubeId(p.videoIds, savedVideosMap);
+      if (nextIds.length !== p.videoIds.length) {
+        removed += p.videoIds.length - nextIds.length;
+        return { ...p, videoIds: nextIds, updatedAt: Date.now() };
+      }
+      return p;
     });
-    setLikedVideoIds((prev) => {
-      const next = deduplicateListByYoutubeId(prev, savedVideosMap);
-      removed += prev.length - next.length;
-      return next;
-    });
-    setHistoryVideoIds((prev) => {
-      const next = deduplicateListByYoutubeId(prev, savedVideosMap);
-      removed += prev.length - next.length;
-      return next;
-    });
-    setPlaylists((prev) =>
-      prev.map((p) => {
-        const nextIds = deduplicateListByYoutubeId(p.videoIds, savedVideosMap);
-        if (nextIds.length !== p.videoIds.length) {
-          removed += p.videoIds.length - nextIds.length;
-          return { ...p, videoIds: nextIds, updatedAt: Date.now() };
-        }
-        return p;
-      })
-    );
+
+    if (nextWatchLater.length !== watchLaterIds.length) setWatchLaterIds(nextWatchLater);
+    if (nextLiked.length !== likedVideoIds.length) setLikedVideoIds(nextLiked);
+    if (nextHistory.length !== historyVideoIds.length) setHistoryVideoIds(nextHistory);
+    if (removed > 0) setPlaylists(nextPlaylists);
 
     return removed;
-  }, [savedVideosMap]);
+  }, [watchLaterIds, likedVideoIds, historyVideoIds, playlists, savedVideosMap]);
 
   const pruneUnusedSavedVideos = useCallback((): number => {
     const referenced = new Set<string>([
       ...historyVideoIds,
       ...watchLaterIds,
       ...likedVideoIds,
+      ...queueVideoIds,
       ...Object.keys(watchProgressMap),
       ...playlists.flatMap((p) => p.videoIds),
     ]);
     if (activeVideo?.id) referenced.add(activeVideo.id);
 
+    const next: Record<string, Video> = {};
     let removedCount = 0;
-    setSavedVideosMap((prev) => {
-      const next: Record<string, Video> = {};
-      for (const [k, v] of Object.entries(prev)) {
-        if (referenced.has(k)) {
-          next[k] = v;
-        } else {
-          removedCount += 1;
-        }
+    for (const [k, v] of Object.entries(savedVideosMap)) {
+      if (referenced.has(k)) {
+        next[k] = v;
+      } else {
+        removedCount += 1;
       }
-      return next;
-    });
+    }
+    if (removedCount > 0) {
+      setSavedVideosMap(next);
+    }
     return removedCount;
-  }, [historyVideoIds, watchLaterIds, likedVideoIds, watchProgressMap, playlists, activeVideo]);
+  }, [historyVideoIds, watchLaterIds, likedVideoIds, queueVideoIds, watchProgressMap, playlists, activeVideo, savedVideosMap]);
 
   // Floating PiP Miniplayer actions
   const dismissMiniPlayer = useCallback(() => {
@@ -1236,22 +1242,33 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
   []);
 
   // Load more recommendations for infinite scroll
+  const selectedCategoryRef = useRef<string>(selectedCategory);
+  const recommendationPageRef = useRef<number>(recommendationPage);
+  useEffect(() => {
+    selectedCategoryRef.current = selectedCategory;
+  }, [selectedCategory]);
+  useEffect(() => {
+    recommendationPageRef.current = recommendationPage;
+  }, [recommendationPage]);
+
   const loadMoreVideos = useCallback(async () => {
     if (isFetchingMore) return;
+    const requestedCategory = selectedCategory;
     setIsFetchingMore(true);
     try {
       const nextPage = recommendationPage + 1;
-      const catParam = selectedCategory && selectedCategory !== 'All' ? `&category=${encodeURIComponent(selectedCategory)}` : '';
+      const catParam = requestedCategory && requestedCategory !== 'All' ? `&category=${encodeURIComponent(requestedCategory)}` : '';
       const res = await fetch(`/api/youtube/trending?page=${nextPage}${catParam}&_t=${Date.now()}`);
       if (!res.ok) return;
       const data = await res.json();
+      if (selectedCategoryRef.current !== requestedCategory) return;
       if (Array.isArray(data.results) && data.results.length > 0) {
         setVideos((prev) => {
           const existingIds = new Set(prev.map((v) => v.id));
           const newUnique = (data.results as Video[]).filter((v) => !existingIds.has(v.id));
           return [...prev, ...newUnique];
         });
-        setRecommendationPage(nextPage);
+        setRecPageState({ category: requestedCategory, page: nextPage });
       }
     } catch (err) {
       console.warn('Error loading more recommendations:', err);
@@ -1260,7 +1277,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     }
   }, [isFetchingMore, recommendationPage, selectedCategory]);
 
-  // Fetch fresh recommendations on mount and sync periodically (every 5 minutes)
+  // Fetch fresh recommendations on mount and sync periodically only when on default Home page 1
   useEffect(() => {
     let isMounted = true;
     const timer = setTimeout(() => {
@@ -1270,7 +1287,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     }, 0);
 
     const interval = setInterval(() => {
-      if (isMounted) {
+      if (isMounted && selectedCategoryRef.current === 'All' && recommendationPageRef.current === 1) {
         fetchTrendingVideos(true);
       }
     }, 5 * 60 * 1000);
@@ -1282,10 +1299,18 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     };
   }, [fetchTrendingVideos]);
 
-  // Live YouTube search function (supports server-backed uploadDate, duration, type, sort filters)
+  // Live YouTube search function with AbortController + sequence guard
+  const searchAbortRef = useRef<AbortController | null>(null);
+  const searchReqIdRef = useRef<number>(0);
+
   const searchYouTube = useCallback(
     async (query: string, filters?: SearchFilterParams): Promise<Video[]> => {
       if (!query.trim()) return [];
+      searchAbortRef.current?.abort();
+      const controller = new AbortController();
+      searchAbortRef.current = controller;
+      const reqId = ++searchReqIdRef.current;
+
       setIsLoadingVideos(true);
       setFeedError(null);
 
@@ -1304,34 +1329,42 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
           params.set('sort', filters.sort);
         }
 
-        const res = await fetch(`/api/youtube/search?${params.toString()}`);
-      if (!res.ok) throw new Error('Search service unavailable');
-      const data = await res.json();
-      const results: Video[] = Array.isArray(data.results) ? data.results : [];
+        const res = await fetch(`/api/youtube/search?${params.toString()}`, {
+          signal: controller.signal,
+        });
+        if (!res.ok) throw new Error('Search service unavailable');
+        const data = await res.json();
+        if (reqId !== searchReqIdRef.current) return [];
 
-      setSearchResults(results);
+        const results: Video[] = Array.isArray(data.results) ? data.results : [];
+        setSearchResults(results);
 
-      // Merge into master video list so all actions (Watch, Like, History) seamlessly work
-      setVideos((prev) => {
-        const existingIds = new Set(prev.map((v) => v.id));
-        const newItems = results.filter((r) => !existingIds.has(r.id));
-        return [...prev, ...newItems];
-      });
+        setVideos((prev) => {
+          const existingIds = new Set(prev.map((v) => v.id));
+          const newItems = results.filter((r) => !existingIds.has(r.id));
+          return [...prev, ...newItems];
+        });
 
-      return results;
-    } catch (err) {
-      console.error('Failed to perform YouTube search:', err);
-      setFeedError(
-        typeof navigator !== 'undefined' && !navigator.onLine
-          ? 'Offline mode: Showing matching videos from your local library only.'
-          : 'Search service is temporarily unavailable. Showing local matches if available.'
-      );
-      return [];
-    } finally {
-      setIsLoadingVideos(false);
-    }
-  },
-  []);
+        return results;
+      } catch (err) {
+        if (controller.signal.aborted || reqId !== searchReqIdRef.current) {
+          return [];
+        }
+        console.error('Failed to perform YouTube search:', err);
+        setFeedError(
+          typeof navigator !== 'undefined' && !navigator.onLine
+            ? 'Offline mode: Showing matching videos from your local library only.'
+            : 'Search service is temporarily unavailable. Showing local matches if available.'
+        );
+        return [];
+      } finally {
+        if (reqId === searchReqIdRef.current) {
+          setIsLoadingVideos(false);
+        }
+      }
+    },
+    []
+  );
 
   const retryCurrentFeed = useCallback(async () => {
     setFeedError(null);
@@ -1347,6 +1380,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
   useEffect(() => {
     const trimmed = searchQuery.trim();
     if (!trimmed) {
+      searchAbortRef.current?.abort();
       const resetTimer = setTimeout(() => setSearchResults([]), 0);
       lastSearchedRef.current = '';
       return () => clearTimeout(resetTimer);
@@ -1355,7 +1389,6 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     if (trimmed === lastSearchedRef.current) return;
     lastSearchedRef.current = trimmed;
 
-    // Immediately trigger loading state so skeletons show rather than temporary empty state
     setIsLoadingVideos(true);
 
     const timer = setTimeout(() => {
@@ -1365,13 +1398,18 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     return () => clearTimeout(timer);
   }, [searchQuery, searchYouTube]);
 
-  // Effect to fetch real YouTube videos when a specific category is clicked if list is sparse
+  // Effect to fetch real YouTube videos when a specific category is clicked (single unified path with AbortController)
   const lastCategoryRef = useRef<string>('All');
   useEffect(() => {
-    if (selectedCategory === 'All' || searchQuery.trim()) return;
+    if (searchQuery.trim()) return;
+    if (selectedCategory === 'All') {
+      lastCategoryRef.current = 'All';
+      return;
+    }
     if (selectedCategory === lastCategoryRef.current) return;
     lastCategoryRef.current = selectedCategory;
 
+    const controller = new AbortController();
     setIsLoadingVideos(true);
 
     let targetQuery = `${selectedCategory} video terbaru`;
@@ -1385,10 +1423,12 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
       targetQuery = 'live stream replay viral';
     }
 
-    fetch(`/api/youtube/search?q=${encodeURIComponent(targetQuery)}&limit=16`)
+    fetch(`/api/youtube/search?q=${encodeURIComponent(targetQuery)}&limit=18`, {
+      signal: controller.signal,
+    })
       .then((res) => res.json())
       .then((data) => {
-        if (Array.isArray(data.results) && data.results.length > 0) {
+        if (!controller.signal.aborted && Array.isArray(data.results) && data.results.length > 0) {
           setVideos((prev) => {
             const existingIds = new Set(prev.map((v) => v.id));
             const newItems = data.results.filter((r: Video) => !existingIds.has(r.id));
@@ -1396,10 +1436,18 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
           });
         }
       })
-      .catch((e) => console.log('Category auto-fill note:', e))
+      .catch((e) => {
+        if (!controller.signal.aborted) {
+          console.log('Category auto-fill note:', e);
+        }
+      })
       .finally(() => {
-        setIsLoadingVideos(false);
+        if (!controller.signal.aborted) {
+          setIsLoadingVideos(false);
+        }
       });
+
+    return () => controller.abort();
   }, [selectedCategory, searchQuery]);
 
   const toggleSidebar = () => {
@@ -1409,6 +1457,46 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
   const toggleDarkMode = () => {
     setIsDarkMode((prev) => !prev);
   };
+
+  const updateVideoMetadata = useCallback((videoId: string, partial: Partial<Video>) => {
+    if (!videoId || !partial) return;
+    const mergeVideo = (existing: Video): Video => ({
+      ...existing,
+      title: partial.title && partial.title !== 'YouTube Video' ? partial.title : existing.title,
+      description: partial.description || existing.description,
+      channelTitle:
+        partial.channelTitle && partial.channelTitle !== 'YouTube Creator'
+          ? partial.channelTitle
+          : existing.channelTitle,
+      channelId:
+        partial.channelId && partial.channelId.startsWith('UC') && partial.channelId.length === 24
+          ? partial.channelId
+          : existing.channelId,
+      channelHandle: partial.channelHandle || existing.channelHandle,
+      channelUrl: partial.channelUrl || existing.channelUrl,
+      channelAvatar:
+        partial.channelAvatar && !partial.channelAvatar.includes('picsum.photos')
+          ? partial.channelAvatar
+          : existing.channelAvatar,
+      subscriberCount: partial.subscriberCount || existing.subscriberCount,
+      verified: partial.verified !== undefined ? partial.verified : existing.verified,
+      thumbnailUrl: partial.thumbnailUrl || existing.thumbnailUrl,
+      views: typeof partial.views === 'number' && partial.views > 0 ? partial.views : existing.views,
+      likes: typeof partial.likes === 'number' && partial.likes > 0 ? partial.likes : existing.likes,
+      uploadedAt: partial.uploadedAt && partial.uploadedAt !== 'Recently' ? partial.uploadedAt : existing.uploadedAt,
+      duration: partial.duration && partial.duration !== '0:00' ? partial.duration : existing.duration,
+      commentsCount:
+        typeof partial.commentsCount === 'number' && partial.commentsCount > 0
+          ? partial.commentsCount
+          : existing.commentsCount,
+    });
+
+    setActiveVideo((prev) => (prev && prev.id === videoId ? mergeVideo(prev) : prev));
+    setSavedVideosMap((prev) =>
+      prev[videoId] ? { ...prev, [videoId]: mergeVideo(prev[videoId]) } : prev
+    );
+    setVideos((prev) => prev.map((v) => (v.id === videoId ? mergeVideo(v) : v)));
+  }, []);
 
   const playVideoById = useCallback(
     (id: string, fallbackVideo?: Video) => {
@@ -1431,21 +1519,21 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
           id,
           youtubeId: ytId,
           title: 'YouTube Video',
-          description: 'Watch video seamlessly on NextTube.',
+          description: '',
           channelTitle: 'YouTube Creator',
           channelId: `c-${ytId}`,
-          channelAvatar: `https://picsum.photos/seed/${ytId}/100/100`,
-          subscriberCount: '100K',
-          verified: true,
+          channelAvatar: '',
+          subscriberCount: '',
+          verified: false,
           thumbnailUrl: `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`,
-          views: 25000,
-          likes: 1200,
-          dislikes: 10,
+          views: 0,
+          likes: 0,
+          dislikes: 0,
           uploadedAt: 'Recently',
-          duration: '10:00',
+          duration: '0:00',
           category: 'YouTube',
-          tags: ['YouTube', 'Video'],
-          commentsCount: 24,
+          tags: [],
+          commentsCount: 0,
         };
         setVideos((prev) => [found!, ...prev]);
       }
@@ -1457,7 +1545,9 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
             savedProgress &&
             savedProgress.currentTime > 5 &&
             (savedProgress.duration <= 0 || savedProgress.currentTime < savedProgress.duration - 15);
-          setPlayerCurrentTime(canResume ? Math.floor(savedProgress.currentTime) : 0);
+          const resumeSec = canResume ? Math.floor(savedProgress.currentTime) : 0;
+          livePlayerTimeRef.current = resumeSec;
+          setPlayerCurrentTime(resumeSec);
         }
         setActiveVideo(found);
         setIsMiniPlayerDismissed(false);
@@ -1588,90 +1678,82 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     setIsUploadModalOpen(false);
   };
 
-  const toggleSubscribe = (channelId: string) => {
+  const toggleSubscribe = (channelId: string, aliasChannelId?: string) => {
     if (!channelId) return;
 
-    let willBeSubscribed = false;
+    const matchingIds = new Set([channelId, ...(aliasChannelId ? [aliasChannelId] : [])]);
+    const isCurrentlySubscribed = subscribedChannelIds.some((id) => matchingIds.has(id));
+    const nextSubscribed = isCurrentlySubscribed
+      ? subscribedChannelIds.filter((id) => !matchingIds.has(id))
+      : [channelId, ...subscribedChannelIds.filter((id) => !matchingIds.has(id))];
 
-    setSubscribedChannelIds((prev) => {
-      const exists = prev.includes(channelId);
-      willBeSubscribed = !exists;
-      const next = exists ? prev.filter((id) => id !== channelId) : [...prev, channelId];
-      if (typeof window !== 'undefined') {
-        try {
-          localStorage.setItem('nexttube_subscribedChannelIds', JSON.stringify(next));
-          localStorage.setItem('nexttube_subscriptions', JSON.stringify(next));
-        } catch {}
-      }
-      setStoredItem('subscribedChannelIds', next);
-      return next;
-    });
+    setSubscribedChannelIds(nextSubscribed);
+    if (typeof window !== 'undefined') {
+      try {
+        localStorage.setItem('nexttube_subscribedChannelIds', JSON.stringify(nextSubscribed));
+        localStorage.setItem('nexttube_subscriptions', JSON.stringify(nextSubscribed));
+      } catch {}
+    }
+    void setStoredItem('subscribedChannelIds', nextSubscribed);
 
-    setChannels((prev) => {
-      const existingIndex = prev.findIndex(
-        (c) => c.id === channelId || c.title.toLowerCase() === channelId.toLowerCase()
+    const existingIndex = channels.findIndex(
+      (c) =>
+        matchingIds.has(c.id) ||
+        c.title.toLowerCase() === channelId.toLowerCase()
+    );
+
+    if (existingIndex >= 0) {
+      const nextChannels = channels.map((c, i) =>
+        i === existingIndex ? { ...c, isSubscribed: !isCurrentlySubscribed } : c
       );
+      setChannels(nextChannels);
+      void setStoredItem('channels', nextChannels);
+    } else if (!isCurrentlySubscribed) {
+      const matchingVideo =
+        videos.find((v) => matchingIds.has(v.channelId) || v.channelTitle.toLowerCase() === channelId.toLowerCase()) ||
+        (activeVideo && (matchingIds.has(activeVideo.channelId) || activeVideo.channelTitle.toLowerCase() === channelId.toLowerCase()) ? activeVideo : null);
 
-      let nextChannels: Channel[];
-      if (existingIndex >= 0) {
-        nextChannels = prev.map((c, i) =>
-          i === existingIndex ? { ...c, isSubscribed: !c.isSubscribed } : c
-        );
-      } else {
-        // Find matching video or active context to synthesize channel
-        const matchingVideo =
-          videos.find((v) => v.channelId === channelId || v.channelTitle.toLowerCase() === channelId.toLowerCase()) ||
-          (activeVideo && (activeVideo.channelId === channelId || activeVideo.channelTitle.toLowerCase() === channelId.toLowerCase()) ? activeVideo : null);
+      const cleanTitle = matchingVideo?.channelTitle || channelId.replace(/^c-/, '');
+      const realUcId = channelId.startsWith('UC') && channelId.length === 24 ? channelId : '';
+      const newChannel: Channel = {
+        id: channelId,
+        title: cleanTitle,
+        avatar:
+          matchingVideo?.channelAvatar ||
+          `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(cleanTitle)}&backgroundColor=e11d48,2563eb,d97706`,
+        banner: '',
+        handle: matchingVideo?.channelHandle || '',
+        subscribers: matchingVideo?.subscriberCount || '',
+        verified: matchingVideo?.verified ?? false,
+        isSubscribed: true,
+        videosCount: 0,
+        description: '',
+        joinedDate: 'Bergabung di YouTube',
+        viewsCount: '',
+      };
+      const nextChannels = [newChannel, ...channels];
+      setChannels(nextChannels);
+      void setStoredItem('channels', nextChannels);
 
-        const cleanTitle = matchingVideo?.channelTitle || channelId.replace(/^c-/, '');
-        const newChannel: Channel = {
-          id: channelId,
-          title: cleanTitle,
-          avatar:
-            matchingVideo?.channelAvatar ||
-            `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(cleanTitle)}&backgroundColor=e11d48,2563eb,d97706`,
-          banner: '',
-          handle: `@${cleanTitle.replace(/\s+/g, '').toLowerCase()}`,
-          subscribers: matchingVideo?.subscriberCount || '',
-          verified: matchingVideo?.verified ?? true,
-          isSubscribed: true,
-          videosCount: 0,
-          description: '',
-          joinedDate: 'Bergabung di YouTube',
-          viewsCount: '',
-        };
-        nextChannels = [newChannel, ...prev];
-
-        // Background live fetch for real YouTube subscribers and banner
-        fetch(`/api/youtube/channel?q=${encodeURIComponent(cleanTitle || channelId)}`)
-          .then((res) => res.json())
+      const subParams = new URLSearchParams();
+      if (realUcId) subParams.set('channelId', realUcId);
+      if (matchingVideo?.channelHandle) subParams.set('handle', matchingVideo.channelHandle);
+      if (cleanTitle) subParams.set('title', cleanTitle);
+      if (subParams.toString()) {
+        fetch(`/api/youtube/channel?${subParams.toString()}`)
+          .then((res) => (res.ok ? res.json() : null))
           .then((data) => {
             if (data?.channel) {
-              setChannels((curr) => {
-                const idx = curr.findIndex((item) => item.id === channelId || item.id === data.channel.id || item.title.toLowerCase() === data.channel.title.toLowerCase());
-                if (idx >= 0) {
-                  const updated = [...curr];
-                  updated[idx] = {
-                    ...updated[idx],
-                    ...data.channel,
-                    isSubscribed: true,
-                  };
-                  return updated;
-                }
-                return [{ ...data.channel, isSubscribed: true }, ...curr];
-              });
+              updateChannelInState({ ...data.channel, isSubscribed: true }, channelId);
             }
           })
           .catch(() => {});
       }
-
-      setStoredItem('channels', nextChannels);
-      return nextChannels;
-    });
+    }
 
     setActiveChannel((prev) => {
-      if (prev && (prev.id === channelId || prev.title.toLowerCase() === channelId.toLowerCase())) {
-        return { ...prev, isSubscribed: !prev.isSubscribed };
+      if (prev && (matchingIds.has(prev.id) || prev.title.toLowerCase() === channelId.toLowerCase())) {
+        return { ...prev, isSubscribed: !isCurrentlySubscribed };
       }
       return prev;
     });
@@ -1789,21 +1871,67 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     });
   };
 
-  const updateChannelInState = useCallback((updated: Channel) => {
+  const updateChannelInState = useCallback((updated: Channel, previousId?: string) => {
     if (!updated || !updated.id) return;
+    const norm = (s?: string) => (s || '').replace(/^@/, '').trim().toLowerCase();
+    const matchesChannel = (c: Channel) =>
+      c.id === updated.id ||
+      (previousId && c.id === previousId) ||
+      norm(c.title) === norm(updated.title) ||
+      (Boolean(c.handle) && Boolean(updated.handle) && norm(c.handle) === norm(updated.handle)) ||
+      (Boolean(updated.handle) && norm(c.title) === norm(updated.handle));
+
+    const safeMergeChannel = (existing: Channel, incoming: Channel): Channel => ({
+      ...existing,
+      id: incoming.id.startsWith('UC') && incoming.id.length === 24 ? incoming.id : existing.id || incoming.id,
+      title: incoming.title && incoming.title !== 'Channel' && incoming.title !== 'YouTube Creator' ? incoming.title : existing.title,
+      avatar:
+        incoming.avatar && !incoming.avatar.includes('dicebear') && !incoming.avatar.includes('picsum')
+          ? incoming.avatar
+          : existing.avatar || incoming.avatar,
+      banner: incoming.banner || existing.banner,
+      handle: incoming.handle && incoming.handle.startsWith('@') ? incoming.handle : existing.handle,
+      subscribers: incoming.subscribers || existing.subscribers,
+      verified: incoming.verified !== undefined ? incoming.verified : existing.verified,
+      isSubscribed: incoming.isSubscribed !== undefined ? incoming.isSubscribed : existing.isSubscribed,
+      videosCount: incoming.videosCount > 0 ? incoming.videosCount : existing.videosCount,
+      description: incoming.description || existing.description,
+      joinedDate:
+        incoming.joinedDate && incoming.joinedDate !== 'Bergabung di YouTube'
+          ? incoming.joinedDate
+          : existing.joinedDate || incoming.joinedDate,
+      viewsCount: incoming.viewsCount || existing.viewsCount,
+      links: incoming.links && incoming.links.length > 0 ? incoming.links : existing.links,
+    });
+
+    if (previousId && previousId !== updated.id && updated.id.startsWith('UC') && updated.id.length === 24) {
+      setSubscribedChannelIds((prev) => {
+        if (!prev.includes(previousId)) return prev;
+        const migrated = Array.from(new Set(prev.map((id) => (id === previousId ? updated.id : id))));
+        if (typeof window !== 'undefined') {
+          try {
+            localStorage.setItem('nexttube_subscribedChannelIds', JSON.stringify(migrated));
+            localStorage.setItem('nexttube_subscriptions', JSON.stringify(migrated));
+          } catch {}
+        }
+        void setStoredItem('subscribedChannelIds', migrated);
+        return migrated;
+      });
+    }
+
     setChannels((prev) => {
-      const index = prev.findIndex((c) => c.id === updated.id || c.title.toLowerCase() === updated.title.toLowerCase());
+      const index = prev.findIndex(matchesChannel);
       if (index >= 0) {
         const next = [...prev];
-        next[index] = { ...next[index], ...updated };
+        next[index] = safeMergeChannel(next[index], updated);
         return next;
       }
       return [updated, ...prev];
     });
 
     setActiveChannel((prev) => {
-      if (prev && (prev.id === updated.id || prev.title.toLowerCase() === updated.title.toLowerCase())) {
-        return { ...prev, ...updated };
+      if (prev && matchesChannel(prev)) {
+        return safeMergeChannel(prev, updated);
       }
       return prev;
     });
@@ -1817,44 +1945,88 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
       handle?: string
     ) => {
       let matchedChannel: Channel | null = null;
+      const explicitUcId =
+        channelId && channelId.startsWith('UC') && channelId.length === 24 ? channelId : '';
+      const explicitRealHandle =
+        handle && handle.trim().startsWith('@') ? handle.trim() : '';
+
       if (typeof channelOrTitle === 'object' && channelOrTitle !== null) {
         matchedChannel = channelOrTitle;
       } else {
         const titleOrId = String(channelOrTitle).trim();
-        const candidateId = channelId || (titleOrId.startsWith('c-') || titleOrId.startsWith('UC') ? titleOrId : '');
-        
+        const candidateId =
+          explicitUcId ||
+          channelId ||
+          (titleOrId.startsWith('c-') || titleOrId.startsWith('UC') ? titleOrId : '');
+
         matchedChannel =
           channels.find(
             (c) =>
+              (explicitUcId && c.id === explicitUcId) ||
               (candidateId && c.id === candidateId) ||
               c.id === titleOrId ||
               c.title.toLowerCase() === titleOrId.toLowerCase() ||
               (c.handle && c.handle.toLowerCase() === titleOrId.toLowerCase()) ||
-              (handle && c.handle && c.handle.toLowerCase() === handle.toLowerCase())
+              (explicitRealHandle && c.handle && c.handle.toLowerCase() === explicitRealHandle.toLowerCase())
           ) || null;
 
-        if (!matchedChannel) {
-          const cleanTitle = titleOrId.replace(/^c-/, '');
-          const finalHandle = handle || `@${cleanTitle.replace(/\s+/g, '').toLowerCase()}`;
-          const finalId = channelId || `c-${cleanTitle.replace(/\s+/g, '-').toLowerCase()}`;
-
-          // Find if we have subscriber info from an existing video
-          const matchingVideo =
-            videos.find((v) => v.channelId === finalId || v.channelTitle.toLowerCase() === cleanTitle.toLowerCase()) ||
-            (activeVideo && (activeVideo.channelId === finalId || activeVideo.channelTitle.toLowerCase() === cleanTitle.toLowerCase()) ? activeVideo : null);
-          
+        if (matchedChannel) {
+          // Upgrade cached/initial channel entry when caller provides authentic UC... ID or real @handle
+          const upgradedId =
+            explicitUcId ||
+            (matchedChannel.id.startsWith('UC') && matchedChannel.id.length === 24
+              ? matchedChannel.id
+              : matchedChannel.id);
           matchedChannel = {
-            id: finalId,
+            ...matchedChannel,
+            id: upgradedId,
+            handle: explicitRealHandle || matchedChannel.handle || '',
+            avatar:
+              fallbackAvatar && !fallbackAvatar.includes('dicebear') && !fallbackAvatar.includes('picsum')
+                ? fallbackAvatar
+                : matchedChannel.avatar,
+          };
+        } else {
+          const cleanTitle = titleOrId.replace(/^c-/, '');
+          const finalId =
+            explicitUcId || channelId || `c-${cleanTitle.replace(/\s+/g, '-').toLowerCase()}`;
+
+          // Find if we have real UC ID, handle, or avatar from an existing video
+          const matchingVideo =
+            videos.find(
+              (v) =>
+                (explicitUcId && v.channelId === explicitUcId) ||
+                v.channelId === finalId ||
+                v.channelTitle.toLowerCase() === cleanTitle.toLowerCase()
+            ) ||
+            (activeVideo &&
+            ((explicitUcId && activeVideo.channelId === explicitUcId) ||
+              activeVideo.channelId === finalId ||
+              activeVideo.channelTitle.toLowerCase() === cleanTitle.toLowerCase())
+              ? activeVideo
+              : null);
+
+          const resolvedId =
+            explicitUcId ||
+            (matchingVideo?.channelId?.startsWith('UC') && matchingVideo.channelId.length === 24
+              ? matchingVideo.channelId
+              : finalId);
+          const resolvedHandle =
+            explicitRealHandle ||
+            (matchingVideo?.channelHandle?.startsWith('@') ? matchingVideo.channelHandle : '');
+
+          matchedChannel = {
+            id: resolvedId,
             title: cleanTitle,
             avatar:
               fallbackAvatar ||
               matchingVideo?.channelAvatar ||
               `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(cleanTitle)}&backgroundColor=e11d48,2563eb,d97706`,
             banner: '',
-            handle: finalHandle,
+            handle: resolvedHandle,
             subscribers: matchingVideo?.subscriberCount || '',
             verified: matchingVideo?.verified ?? true,
-            isSubscribed: subscribedChannelIds.includes(finalId),
+            isSubscribed: subscribedChannelIds.includes(resolvedId),
             videosCount: 0,
             description: '',
             joinedDate: 'Bergabung di YouTube',
@@ -1872,18 +2044,31 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
           isSubscribed: subscribedChannelIds.includes(matchedChannel.id),
         };
 
-        // Proactively fetch live YouTube channel details in background
-        const query = matchedChannel.handle || matchedChannel.title || matchedChannel.id;
-        fetch(`/api/youtube/channel?q=${encodeURIComponent(query)}`)
+        // Proactively fetch live YouTube channel details prioritizing exact UC... ID (never fabricated handle)
+        const chParams = new URLSearchParams();
+        if (matchedChannel.id.startsWith('UC') && matchedChannel.id.length === 24) {
+          chParams.set('channelId', matchedChannel.id);
+        }
+        if (matchedChannel.handle && matchedChannel.handle.startsWith('@')) {
+          chParams.set('handle', matchedChannel.handle);
+        }
+        if (matchedChannel.title && matchedChannel.title !== 'Channel') {
+          chParams.set('title', matchedChannel.title);
+        }
+
+        const requestedTarget = matchedChannel;
+        fetch(`/api/youtube/channel?${chParams.toString()}`)
           .then((res) => res.json())
           .then((data) => {
             if (data?.channel) {
               const liveChannel: Channel = {
-                ...matchedChannel,
+                ...requestedTarget,
                 ...data.channel,
-                isSubscribed: subscribedChannelIds.includes(matchedChannel!.id),
+                isSubscribed:
+                  subscribedChannelIds.includes(data.channel.id) ||
+                  subscribedChannelIds.includes(requestedTarget.id),
               };
-              updateChannelInState(liveChannel);
+              updateChannelInState(liveChannel, requestedTarget.id);
             }
           })
           .catch(() => {});
@@ -2190,15 +2375,16 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     [subscribedChannelIds, channels]
   );
 
-  // Sync SPA navigation state -> Browser URL (window.history.pushState)
+  // Sync SPA navigation state -> Browser URL (replaceState when upgrading channel param to prevent Back loops)
+  const lastUrlViewRef = useRef<PageView>(currentView);
   useEffect(() => {
     if (!isHydrated || !urlInitializedRef.current || typeof window === 'undefined') return;
     if (isHandlingPopStateRef.current) {
       isHandlingPopStateRef.current = false;
+      lastUrlViewRef.current = currentView;
       return;
     }
 
-    // Only manage query params on the main app route '/'
     if (window.location.pathname !== '/') return;
 
     const nextUrl = buildAppUrl({
@@ -2211,9 +2397,18 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     const currentUrl = window.location.pathname + window.location.search;
     if (nextUrl !== currentUrl) {
       try {
-        window.history.pushState({ nexttube: true }, '', nextUrl);
+        const isChannelUpgrade =
+          currentView === 'channel' &&
+          lastUrlViewRef.current === 'channel' &&
+          window.location.search.startsWith('?channel=');
+        if (isChannelUpgrade) {
+          window.history.replaceState({ nexttube: true }, '', nextUrl);
+        } else {
+          window.history.pushState({ nexttube: true }, '', nextUrl);
+        }
       } catch {}
     }
+    lastUrlViewRef.current = currentView;
   }, [
     isHydrated,
     currentView,
@@ -2233,6 +2428,9 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     const handlePopState = () => {
       if (window.location.pathname !== '/') return;
       isHandlingPopStateRef.current = true;
+      queueMicrotask(() => {
+        isHandlingPopStateRef.current = false;
+      });
 
       const urlState = parseUrlState(window.location.search);
       if (urlState.videoId) {
@@ -2280,6 +2478,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
         activeVideo,
         setActiveVideo,
         playVideoById,
+        updateVideoMetadata,
         playDirectYouTubeVideo,
         addNewVideo,
         searchYouTube,
@@ -2291,6 +2490,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
         togglePlayerPlay,
         playerCurrentTime,
         setPlayerCurrentTime,
+        livePlayerTimeRef,
         playerDuration,
         setPlayerDuration,
         currentView,

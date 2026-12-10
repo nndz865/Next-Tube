@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo, useSyncExternalStore } from 'react';
 import { useApp } from '@/context/AppContext';
 import {
   Play,
@@ -41,8 +41,8 @@ export const FloatingMiniPlayer: React.FC = () => {
     togglePlayerPlay,
     playerCurrentTime,
     setPlayerCurrentTime,
+    livePlayerTimeRef,
     playerDuration,
-    playerCommand,
     playbackPreferences,
     updateWatchProgress,
     videos,
@@ -61,8 +61,10 @@ export const FloatingMiniPlayer: React.FC = () => {
   const [isExpandedSize, setIsExpandedSize] = useState(false);
   const [isQueueOpen, setIsQueueOpen] = useState(false);
   const [corner, setCorner] = useState<CornerPosition>('bottom-right');
-  const [supportsDocPiP] = useState(
-    () => typeof window !== 'undefined' && 'documentPictureInPicture' in window
+  const supportsDocPiP = useSyncExternalStore(
+    () => () => {},
+    () => 'documentPictureInPicture' in window,
+    () => false
   );
 
   const queuedVideos = useMemo(() => {
@@ -73,8 +75,14 @@ export const FloatingMiniPlayer: React.FC = () => {
       .filter((v): v is Video => Boolean(v));
   }, [queueVideoIds, savedVideosMap, videos]);
 
-  // Capture initial start seconds once on mount so iframe src stays static and never reloads on play/pause
-  const [initialStartSec] = useState<number>(() => Math.max(0, Math.floor(playerCurrentTime || 0)));
+  // Capture initial start seconds cleanly from state (exact handoff synced via livePlayerTimeRef on iframe load)
+  const [initialStartSec] = useState<number>(() =>
+    Math.max(0, Math.floor(playerCurrentTime || 0))
+  );
+  const currentTimeRef = useRef<number>(initialStartSec);
+  useEffect(() => {
+    currentTimeRef.current = playerCurrentTime;
+  }, [playerCurrentTime]);
 
   const sendYTCommand = useCallback((func: string, args: unknown[] = []) => {
     try {
@@ -106,12 +114,16 @@ export const FloatingMiniPlayer: React.FC = () => {
     (delta: number) => {
       const nextTime = Math.max(
         0,
-        playerDuration > 0 ? Math.min(playerDuration, playerCurrentTime + delta) : playerCurrentTime + delta
+        playerDuration > 0
+          ? Math.min(playerDuration, currentTimeRef.current + delta)
+          : currentTimeRef.current + delta
       );
+      currentTimeRef.current = nextTime;
+      livePlayerTimeRef.current = nextTime;
       sendYTCommand('seekTo', [nextTime, true]);
       setPlayerCurrentTime(nextTime);
     },
-    [playerCurrentTime, playerDuration, sendYTCommand, setPlayerCurrentTime]
+    [playerDuration, sendYTCommand, setPlayerCurrentTime, livePlayerTimeRef]
   );
 
   const openDocumentPiP = useCallback(async () => {
@@ -173,20 +185,44 @@ export const FloatingMiniPlayer: React.FC = () => {
     sendYTCommand,
   ]);
 
-  // Keep playerCurrentTime advancing and persist watch progress while miniplayer is playing
+  // Listen for YouTube iframe ended event (playerState === 0) to auto-advance queued videos
+  useEffect(() => {
+    if (!activeVideo || currentView === 'watch' || isMiniPlayerDismissed) return;
+    const onMessage = (event: MessageEvent) => {
+      if (
+        typeof event.origin === 'string' &&
+        !event.origin.includes('youtube.com') &&
+        !event.origin.includes('youtube-nocookie.com')
+      ) {
+        return;
+      }
+      try {
+        const payload = typeof event.data === 'string' ? JSON.parse(event.data) : event.data;
+        const state = payload?.info?.playerState;
+        if (state === 0 && queueVideoIds.length > 0) {
+          consumeNextInQueue();
+        }
+      } catch {}
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, [activeVideo, currentView, isMiniPlayerDismissed, queueVideoIds.length, consumeNextInQueue]);
+
+  // Keep playerCurrentTime advancing and persist watch progress cleanly outside state updaters
   useEffect(() => {
     if (!activeVideo || currentView === 'watch' || isMiniPlayerDismissed || !isPlayerPlaying) {
       return;
     }
 
     const interval = setInterval(() => {
-      setPlayerCurrentTime((prev) => {
-        const next = playerDuration > 0 && prev >= playerDuration ? prev : prev + 1;
-        if (next % 5 === 0) {
-          updateWatchProgress(activeVideo.id, next, playerDuration, activeVideo);
-        }
-        return next;
-      });
+      const prev = currentTimeRef.current;
+      const next = playerDuration > 0 && prev >= playerDuration ? prev : prev + 1;
+      currentTimeRef.current = next;
+      livePlayerTimeRef.current = next;
+      setPlayerCurrentTime(next);
+      if (next % 5 === 0) {
+        updateWatchProgress(activeVideo.id, next, playerDuration, activeVideo);
+      }
     }, 1000);
 
     return () => clearInterval(interval);
@@ -197,6 +233,7 @@ export const FloatingMiniPlayer: React.FC = () => {
     isPlayerPlaying,
     playerDuration,
     setPlayerCurrentTime,
+    livePlayerTimeRef,
     updateWatchProgress,
   ]);
 
@@ -245,6 +282,20 @@ export const FloatingMiniPlayer: React.FC = () => {
           ref={iframeRef}
           src={staticEmbedSrc}
           title={displayTitle || activeVideo.title}
+          onLoad={() => {
+            try {
+              iframeRef.current?.contentWindow?.postMessage(
+                JSON.stringify({ event: 'listening', id: 1, channel: 'widget' }),
+                '*'
+              );
+              const liveSec = Math.floor(livePlayerTimeRef.current || 0);
+              if (liveSec > 0 && Math.abs(liveSec - initialStartSec) >= 2) {
+                sendYTCommand('seekTo', [liveSec, true]);
+                currentTimeRef.current = liveSec;
+                setPlayerCurrentTime(liveSec);
+              }
+            } catch {}
+          }}
           className="w-full h-full pointer-events-none object-cover border-0"
           allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
         />

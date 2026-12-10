@@ -152,12 +152,10 @@ export const Navbar: React.FC = () => {
 
   // Highlight index is reset in input change / focus handlers
 
-  // Clear search input if query was reset to empty
+  // Keep input box synchronized whenever searchQuery changes externally (deep link, voice search, tag click, popstate)
   useEffect(() => {
-    if (!searchQuery) {
-      const timer = setTimeout(() => setSearchInput(''), 0);
-      return () => clearTimeout(timer);
-    }
+    const timer = setTimeout(() => setSearchInput(searchQuery), 0);
+    return () => clearTimeout(timer);
   }, [searchQuery]);
 
   // Focus mobile input when mobile search is opened
@@ -714,6 +712,7 @@ export const Navbar: React.FC = () => {
                     icon: FolderHeart,
                     color: 'text-emerald-500',
                     action: () => {
+                      setSearchQuery('');
                       setCurrentView('library');
                       setActiveVideo(null);
                     },
@@ -723,6 +722,7 @@ export const Navbar: React.FC = () => {
                     icon: Music,
                     color: 'text-rose-500',
                     action: () => {
+                      setSearchQuery('');
                       setSelectedCategory('Music');
                       setCurrentView('home');
                       setActiveVideo(null);
@@ -733,6 +733,7 @@ export const Navbar: React.FC = () => {
                     icon: Radio,
                     color: 'text-red-500',
                     action: () => {
+                      setSearchQuery('');
                       setSelectedCategory('Live Replay');
                       setCurrentView('home');
                       setActiveVideo(null);
@@ -839,6 +840,7 @@ export const Navbar: React.FC = () => {
                     <button
                       id="notif-explore-subs-btn"
                       onClick={() => {
+                        setSearchQuery('');
                         setCurrentView('subscriptions');
                         setIsNotificationsOpen(false);
                       }}
@@ -872,6 +874,7 @@ export const Navbar: React.FC = () => {
                           className="w-10 h-10 rounded-full object-cover border border-gray-200 dark:border-[#333]"
                           referrerPolicy="no-referrer"
                           onError={(e) => {
+                            e.currentTarget.onerror = null;
                             e.currentTarget.src = `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(notif.channelName || 'YT')}`;
                           }}
                         />
@@ -958,6 +961,7 @@ export const Navbar: React.FC = () => {
         <button
           id="navbar-settings-btn"
           onClick={() => {
+            setSearchQuery('');
             setCurrentView('settings');
             setActiveVideo(null);
           }}

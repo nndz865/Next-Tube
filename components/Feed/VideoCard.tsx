@@ -155,12 +155,7 @@ const VideoCardComponent: React.FC<VideoCardProps> = ({ video, priority = false 
     )
   );
 
-  const [liveElapsedText, setLiveElapsedText] = useState<string>(() => {
-    if (!isLive) return '';
-    const startTime = getLiveStartTime(video.id, video.uploadedAt);
-    const elapsed = Math.max(0, Math.floor((Date.now() - startTime) / 1000));
-    return formatLiveElapsedTime(elapsed);
-  });
+  const [liveElapsedText, setLiveElapsedText] = useState<string>('');
 
   useEffect(() => {
     if (!isLive) return;
@@ -171,11 +166,14 @@ const VideoCardComponent: React.FC<VideoCardProps> = ({ video, priority = false 
       setLiveElapsedText(formatLiveElapsedTime(elapsed));
     };
 
-    update();
+    const initTimer = setTimeout(update, 0);
     // Tick every 10s once stream elapsed exceeds 60s to avoid unnecessary 1/sec card re-renders
     const initialElapsed = Math.max(0, Math.floor((Date.now() - startTime) / 1000));
     const interval = setInterval(update, initialElapsed >= 60 ? 10000 : 1000);
-    return () => clearInterval(interval);
+    return () => {
+      clearTimeout(initTimer);
+      clearInterval(interval);
+    };
   }, [isLive, video.id, video.uploadedAt]);
 
   const formatViews = (views: number): string => {
@@ -291,7 +289,7 @@ const VideoCardComponent: React.FC<VideoCardProps> = ({ video, priority = false 
           className="shrink-0 pt-0.5 cursor-pointer"
           onClick={(e) => {
             e.stopPropagation();
-            openChannel(video.channelTitle, video.channelAvatar);
+            openChannel(video.channelTitle, video.channelAvatar, video.channelId, video.channelHandle);
           }}
           title={`Go to ${video.channelTitle}'s channel`}
         >
@@ -302,6 +300,7 @@ const VideoCardComponent: React.FC<VideoCardProps> = ({ video, priority = false 
             className="w-9 h-9 rounded-full object-cover border border-gray-200 dark:border-[#333] hover:opacity-80 transition-opacity"
             referrerPolicy="no-referrer"
             onError={(e) => {
+              e.currentTarget.onerror = null;
               e.currentTarget.src = `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(video.channelTitle || 'YT')}&backgroundColor=e11d48,2563eb,d97706`;
             }}
           />
@@ -321,7 +320,7 @@ const VideoCardComponent: React.FC<VideoCardProps> = ({ video, priority = false 
             className="mt-1 flex items-center gap-1 text-xs text-gray-600 dark:text-gray-400 cursor-pointer group/chan w-fit"
             onClick={(e) => {
               e.stopPropagation();
-              openChannel(video.channelTitle, video.channelAvatar);
+              openChannel(video.channelTitle, video.channelAvatar, video.channelId, video.channelHandle);
             }}
           >
             <span className="hover:text-gray-900 dark:hover:text-white group-hover/chan:underline transition-colors font-medium">

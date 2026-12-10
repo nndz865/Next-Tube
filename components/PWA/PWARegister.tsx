@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, useCallback, useRef } from 'react';
+import { useEffect, useState, useCallback, useRef, useSyncExternalStore } from 'react';
 import {
   Download,
   X,
@@ -49,6 +49,14 @@ function detectPlatform(): PlatformKind {
   return 'other';
 }
 
+const emptySubscribe = () => () => {};
+const getServerStandaloneSnapshot = () => false;
+const getClientStandaloneSnapshot = () =>
+  window.matchMedia('(display-mode: standalone)').matches ||
+  (window.navigator as unknown as { standalone?: boolean }).standalone === true ||
+  document.referrer.includes('android-app://');
+const getServerPlatformSnapshot = (): PlatformKind => 'other';
+
 export const PWARegister = () => {
   const [deferredPrompt, setDeferredPrompt] = useState<any>(null);
   const [showInstallBanner, setShowInstallBanner] = useState(false);
@@ -58,17 +66,22 @@ export const PWARegister = () => {
   const [networkToast, setNetworkToast] = useState<'offline' | 'online' | null>(null);
   const [justInstalled, setJustInstalled] = useState(false);
 
-  const [isStandalone, setIsStandalone] = useState<boolean>(() => {
-    if (typeof window === 'undefined') return false;
-    return (
-      window.matchMedia('(display-mode: standalone)').matches ||
-      (window.navigator as unknown as { standalone?: boolean }).standalone === true ||
-      document.referrer.includes('android-app://')
-    );
-  });
+  const detectedStandalone = useSyncExternalStore(
+    emptySubscribe,
+    getClientStandaloneSnapshot,
+    getServerStandaloneSnapshot
+  );
+  const [installedOverride, setInstalledOverride] = useState(false);
+  const isStandalone = installedOverride || detectedStandalone;
 
-  const [platform] = useState<PlatformKind>(() => detectPlatform());
+  const platform = useSyncExternalStore(
+    emptySubscribe,
+    detectPlatform,
+    getServerPlatformSnapshot
+  );
   const refreshingRef = useRef(false);
+  const installedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const onlineTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const triggerNativeInstall = useCallback(
     async (promptToUse?: any) => {
@@ -144,6 +157,7 @@ export const PWARegister = () => {
       }
 
       return () => {
+        window.removeEventListener('load', registerSW);
         navigator.serviceWorker.removeEventListener('controllerchange', onControllerChange);
       };
     }
@@ -164,13 +178,14 @@ export const PWARegister = () => {
     };
 
     const handleAppInstalled = () => {
-      setIsStandalone(true);
+      setInstalledOverride(true);
       setShowInstallBanner(false);
       setShowInstallModal(false);
       setDeferredPrompt(null);
       (window as any).__pwaDeferredPrompt = null;
       setJustInstalled(true);
-      setTimeout(() => setJustInstalled(false), 4500);
+      if (installedTimerRef.current) clearTimeout(installedTimerRef.current);
+      installedTimerRef.current = setTimeout(() => setJustInstalled(false), 4500);
     };
 
     const handleOpenInstall = () => {
@@ -182,10 +197,14 @@ export const PWARegister = () => {
       }
     };
 
-    const handleOffline = () => setNetworkToast('offline');
+    const handleOffline = () => {
+      if (onlineTimerRef.current) clearTimeout(onlineTimerRef.current);
+      setNetworkToast('offline');
+    };
     const handleOnline = () => {
       setNetworkToast('online');
-      setTimeout(() => setNetworkToast(null), 3000);
+      if (onlineTimerRef.current) clearTimeout(onlineTimerRef.current);
+      onlineTimerRef.current = setTimeout(() => setNetworkToast(null), 3000);
     };
 
     window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
@@ -195,6 +214,8 @@ export const PWARegister = () => {
     window.addEventListener('online', handleOnline);
 
     return () => {
+      if (installedTimerRef.current) clearTimeout(installedTimerRef.current);
+      if (onlineTimerRef.current) clearTimeout(onlineTimerRef.current);
       window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
       window.removeEventListener('appinstalled', handleAppInstalled);
       window.removeEventListener('open-pwa-install', handleOpenInstall);

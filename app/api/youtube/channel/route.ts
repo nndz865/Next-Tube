@@ -3,6 +3,8 @@ import { INITIAL_CHANNELS } from '@/data/channels';
 import { parseYouTubeViews } from '@/lib/youtube-views';
 import { safeFetchYouTube } from '@/lib/youtube-fetch';
 import { buildSafeYouTubeChannelUrl, checkApiRateLimit, sanitizeSearchQuery } from '@/lib/api-security';
+import { fetchChannelProfileViaInnerTube } from '@/lib/youtube-innertube';
+import { isRealYouTubeChannelId } from '@/lib/youtube-owner';
 
 export const dynamic = 'force-dynamic';
 
@@ -26,15 +28,31 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: 'Too many requests' }, { status: 429, headers: rate.headers });
   }
   const { searchParams } = new URL(request.url);
-  const query = sanitizeSearchQuery(
-    searchParams.get('q') ||
-      searchParams.get('name') ||
-      searchParams.get('handle') ||
-      searchParams.get('id') ||
-      searchParams.get('title') ||
-      '',
-    100
+  const rawChannelId = sanitizeSearchQuery(
+    searchParams.get('channelId') || searchParams.get('id') || '',
+    64
   );
+  const rawHandle = sanitizeSearchQuery(searchParams.get('handle') || '', 80);
+  const rawTitle = sanitizeSearchQuery(
+    searchParams.get('title') || searchParams.get('name') || '',
+    120
+  );
+  const rawQ = sanitizeSearchQuery(searchParams.get('q') || '', 120);
+
+  const explicitChannelId = isRealYouTubeChannelId(rawChannelId)
+    ? rawChannelId
+    : isRealYouTubeChannelId(rawQ)
+    ? rawQ
+    : '';
+  const explicitHandle = rawHandle.startsWith('@')
+    ? rawHandle
+    : rawQ.startsWith('@')
+    ? rawQ
+    : '';
+  const explicitTitle =
+    rawTitle || (!isRealYouTubeChannelId(rawQ) && !rawQ.startsWith('@') ? rawQ : '');
+
+  const query = explicitChannelId || explicitHandle || explicitTitle || rawChannelId || rawQ;
 
   if (!query) {
     return NextResponse.json({ error: 'Query parameter required' }, { status: 400 });
@@ -44,15 +62,38 @@ export async function GET(request: NextRequest) {
   const matchedInitial = INITIAL_CHANNELS.find(
     (c) =>
       c.id.toLowerCase() === query.toLowerCase() ||
+      (explicitTitle && c.title.toLowerCase() === explicitTitle.toLowerCase()) ||
       c.title.toLowerCase() === query.toLowerCase() ||
       c.title.toLowerCase() === cleanQuery ||
-      (c.handle && c.handle.toLowerCase() === `@${cleanQuery}`) ||
-      (c.handle && c.handle.toLowerCase() === query.toLowerCase())
+      (c.handle && explicitHandle && c.handle.toLowerCase() === explicitHandle.toLowerCase())
   );
 
+  // Tier 1 (Primary): Official InnerTube /browse JSON API — resolves exact UC... ID, authentic handle, banner, avatar & subscribers
   try {
-    // Build validated YouTube channel URL safely (prevents path injection)
-    const targetUrl = buildSafeYouTubeChannelUrl(query);
+    const innerTubeProfile = await fetchChannelProfileViaInnerTube({
+      channelId: explicitChannelId || undefined,
+      handle: explicitHandle || undefined,
+      title: explicitTitle || undefined,
+    });
+    if (innerTubeProfile && isRealYouTubeChannelId(innerTubeProfile.id)) {
+      return NextResponse.json(
+        { channel: innerTubeProfile, source: 'innertube' },
+        {
+          headers: {
+            ...rate.headers,
+            'Cache-Control': 'public, s-maxage=3600, stale-while-revalidate=86400',
+          },
+        }
+      );
+    }
+  } catch {
+    // Fall through to HTML scrape fallback
+  }
+
+  try {
+    // Tier 2 (Fallback): only build direct URL for exact UC... ID or verified @handle (never guess @handle from a display name)
+    const directIdentifier = explicitChannelId || explicitHandle;
+    const targetUrl = directIdentifier ? buildSafeYouTubeChannelUrl(directIdentifier) : null;
 
     let html = targetUrl ? (await safeFetchYouTube(targetUrl, 2, 5000)) || '' : '';
 
@@ -324,7 +365,7 @@ export async function GET(request: NextRequest) {
       banner: banner || matchedInitial?.banner || '',
       handle: handleText.startsWith('@') ? handleText : `@${handleText}`,
       subscribers: cleanSubscribers || (matchedInitial?.subscribers ?? ''),
-      verified: true,
+      verified: Boolean(c4Header?.badges?.length || pageHeaderVM?.title?.dynamicTextViewModel?.text?.attachmentRuns?.length || matchedInitial?.verified),
       videosCount: parsedVideosCount || (matchedInitial?.videosCount ?? 0),
       description: description || (matchedInitial?.description ?? ''),
       joinedDate: joinedDateText || (matchedInitial?.joinedDate ?? 'Bergabung di YouTube'),
@@ -351,22 +392,22 @@ export async function GET(request: NextRequest) {
       );
     }
     
-    // Guaranteed synthetic fallback instead of 500 error
+    // Guaranteed clean fallback without fabricated subscriber/view counts
     const fallbackTitle = query.replace(/^@/, '').replace(/^c-/, '') || 'YouTube Creator';
     return NextResponse.json(
       {
         channel: {
-          id: `c-${fallbackTitle.toLowerCase().replace(/\s+/g, '-')}`,
+          id: isRealYouTubeChannelId(query) ? query : `c-${fallbackTitle.toLowerCase().replace(/\s+/g, '-')}`,
           title: fallbackTitle,
           avatar: `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(fallbackTitle)}&backgroundColor=e11d48,2563eb`,
           banner: '',
-          handle: `@${fallbackTitle.toLowerCase().replace(/\s+/g, '')}`,
-          subscribers: '250K+',
-          verified: true,
-          videosCount: 42,
-          description: `Channel resmi ${fallbackTitle} di NextTube.`,
+          handle: explicitHandle || '',
+          subscribers: '',
+          verified: false,
+          videosCount: 0,
+          description: '',
           joinedDate: 'Bergabung di YouTube',
-          viewsCount: '15.000.000 kali ditonton',
+          viewsCount: '',
         },
       },
       {

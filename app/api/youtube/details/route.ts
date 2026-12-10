@@ -93,11 +93,15 @@ export async function GET(req: NextRequest) {
         const description = videoDetails.shortDescription || microformat?.description?.simpleText || '';
         const durationSec = parseInt(videoDetails.lengthSeconds || '0', 10);
 
-        let durationFormatted = '10:00';
+        let durationFormatted = '0:00';
         if (durationSec > 0) {
-          const mins = Math.floor(durationSec / 60);
+          const hrs = Math.floor(durationSec / 3600);
+          const mins = Math.floor((durationSec % 3600) / 60);
           const secs = durationSec % 60;
-          durationFormatted = `${mins}:${secs.toString().padStart(2, '0')}`;
+          durationFormatted =
+            hrs > 0
+              ? `${hrs}:${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`
+              : `${mins}:${secs.toString().padStart(2, '0')}`;
         }
 
         const publishedTime = microformat?.publishDate || microformat?.uploadDate || 'Recently';

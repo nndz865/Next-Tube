@@ -4,7 +4,7 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useApp } from '@/context/AppContext';
 import { Video, Comment } from '@/types';
 import { X, Send, ThumbsUp, Heart, Pin, Loader2, CheckCircle2 } from 'lucide-react';
-import Image from 'next/image';
+import { ChannelAvatar } from '@/components/common';
 
 interface RemoteShortComment {
   id: string;
@@ -193,15 +193,7 @@ export const ShortsCommentsModal: React.FC<ShortsCommentsModalProps> = ({
           {/* User's own local comments appear at the top */}
           {localComments.map((comment) => (
             <div key={comment.id} className="pt-3 first:pt-0 flex gap-3">
-              <div className="relative w-8 h-8 rounded-full overflow-hidden shrink-0 border border-gray-200 dark:border-[#333]">
-                <Image
-                  src={comment.authorAvatar}
-                  alt={comment.authorName}
-                  fill
-                  className="object-cover"
-                  referrerPolicy="no-referrer"
-                />
-              </div>
+              <ChannelAvatar src={comment.authorAvatar} name={comment.authorName} size="sm" />
 
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-2 flex-wrap">
@@ -258,6 +250,7 @@ export const ShortsCommentsModal: React.FC<ShortsCommentsModalProps> = ({
                     referrerPolicy="no-referrer"
                     className="w-8 h-8 rounded-full object-cover shrink-0 border border-gray-200 dark:border-[#333]"
                     onError={(e) => {
+                      e.currentTarget.onerror = null;
                       e.currentTarget.src = `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(comment.authorName)}`;
                     }}
                   />
@@ -327,15 +320,7 @@ export const ShortsCommentsModal: React.FC<ShortsCommentsModalProps> = ({
           onSubmit={handleSubmit}
           className="p-3 bg-gray-50 dark:bg-[#121212] border-t border-gray-100 dark:border-[#262626] flex items-center gap-2"
         >
-          <div className="relative w-7 h-7 rounded-full overflow-hidden shrink-0 border border-gray-300 dark:border-[#444]">
-            <Image
-              src={user?.avatar || 'https://picsum.photos/seed/user/80/80'}
-              alt={user?.name || 'User'}
-              fill
-              className="object-cover"
-              referrerPolicy="no-referrer"
-            />
-          </div>
+          <ChannelAvatar src={user?.avatar} name={user?.name || 'User'} size="xs" />
 
           <input
             type="text"

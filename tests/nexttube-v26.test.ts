@@ -473,6 +473,19 @@ test('URL deep-link parser and builder validate parameters and preserve shareabl
   );
   assert.equal(buildAppUrl({ currentView: 'watchLater' }), '/?view=watchLater');
   assert.equal(buildAppUrl({ currentView: 'home', selectedCategory: 'Gaming' }), '/?cat=Gaming');
+  // Non-home views must never serialize stale searchQuery as ?q=
+  assert.equal(
+    buildAppUrl({ currentView: 'trending', searchQuery: 'stale query' }),
+    '/?view=trending'
+  );
+  assert.equal(
+    buildAppUrl({ currentView: 'library', searchQuery: 'stale query' }),
+    '/?view=library'
+  );
+  assert.equal(
+    buildAppUrl({ currentView: 'history', searchQuery: 'stale query' }),
+    '/?view=history'
+  );
 });
 
 test('Playback Queue helpers enforce deduplication, play-next priority, reorder bounds, and FIFO pop', () => {

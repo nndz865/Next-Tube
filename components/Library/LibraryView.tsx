@@ -110,6 +110,7 @@ export const LibraryView: React.FC = () => {
     clearSearchHistory,
     searchHistoryEntries,
     setCurrentView,
+    setSearchQuery,
     personalization,
   } = useApp();
 
@@ -449,12 +450,11 @@ export const LibraryView: React.FC = () => {
     }
   };
 
-  // Detail view for an open Custom Playlist
+  // Detail view for an open Custom Playlist (independent of Tab 3 filter controls)
   if (activePlaylist) {
-    const plVideos = sortAndFilterVideos(
-      activePlaylist.videoIds.map(resolveVideo).filter((v): v is Video => Boolean(v)),
-      { query: filterQuery, sortBy, durationFilter }
-    );
+    const plVideos = activePlaylist.videoIds
+      .map(resolveVideo)
+      .filter((v): v is Video => Boolean(v));
 
     return (
       <div className="p-4 sm:p-6 max-w-[1920px] mx-auto min-h-[calc(100vh-8rem)]">
@@ -549,13 +549,9 @@ export const LibraryView: React.FC = () => {
     );
   }
 
-  // Detail view for an open Smart Collection
+  // Detail view for an open Smart Collection (independent of Tab 3 filter controls)
   if (activeSmartCollection) {
-    const colVideos = sortAndFilterVideos(activeSmartCollection.videos, {
-      query: filterQuery,
-      sortBy,
-      durationFilter,
-    });
+    const colVideos = activeSmartCollection.videos;
 
     return (
       <div className="p-4 sm:p-6 max-w-[1920px] mx-auto min-h-[calc(100vh-8rem)]">
@@ -612,7 +608,10 @@ export const LibraryView: React.FC = () => {
         <div className="flex items-center gap-2 flex-wrap">
           <button
             type="button"
-            onClick={() => setCurrentView('watchLater')}
+            onClick={() => {
+              setSearchQuery('');
+              setCurrentView('watchLater');
+            }}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-default)] text-xs font-semibold text-gray-800 dark:text-gray-200 hover:bg-[var(--bg-hover)] cursor-pointer"
           >
             <Clock className="w-3.5 h-3.5 text-emerald-500" />
@@ -620,7 +619,10 @@ export const LibraryView: React.FC = () => {
           </button>
           <button
             type="button"
-            onClick={() => setCurrentView('liked')}
+            onClick={() => {
+              setSearchQuery('');
+              setCurrentView('liked');
+            }}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-default)] text-xs font-semibold text-gray-800 dark:text-gray-200 hover:bg-[var(--bg-hover)] cursor-pointer"
           >
             <ThumbsUp className="w-3.5 h-3.5 text-rose-500" />
@@ -628,7 +630,10 @@ export const LibraryView: React.FC = () => {
           </button>
           <button
             type="button"
-            onClick={() => setCurrentView('history')}
+            onClick={() => {
+              setSearchQuery('');
+              setCurrentView('history');
+            }}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-default)] text-xs font-semibold text-gray-800 dark:text-gray-200 hover:bg-[var(--bg-hover)] cursor-pointer"
           >
             <History className="w-3.5 h-3.5 text-amber-500" />

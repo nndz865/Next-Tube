@@ -89,7 +89,7 @@ export default function Home() {
   const isLibraryMode = currentView === 'library' || currentView === 'playlists';
   const isSettingsMode = currentView === 'settings';
   const isChannelMode = currentView === 'channel';
-  const showMiniPlayer = Boolean(activeVideo) && !isWatchMode && !isMiniPlayerDismissed;
+  const showMiniPlayer = Boolean(activeVideo) && !isWatchMode && !isShortsMode && !isMiniPlayerDismissed;
 
   // Idle preload high-frequency view chunks so clicking a video, channel, or Shorts feels instant
   useEffect(() => {

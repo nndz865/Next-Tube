@@ -10,17 +10,24 @@ export const BottomNav: React.FC = () => {
   const {
     currentView,
     setCurrentView,
-    activeVideo,
     setSelectedCategory,
     setSearchQuery,
     subscribedChannelIds,
+    playbackPreferences,
+    dismissMiniPlayer,
   } = useApp();
 
   const handleNavClick = (view: PageView) => {
+    if (
+      view === 'shorts' ||
+      (currentView === 'watch' && view !== 'watch' && !playbackPreferences.autoMiniPlayer)
+    ) {
+      dismissMiniPlayer();
+    }
+    setSearchQuery('');
     setCurrentView(view);
     if (view === 'home') {
       setSelectedCategory('All');
-      setSearchQuery('');
     }
   };
 
@@ -30,7 +37,7 @@ export const BottomNav: React.FC = () => {
       label: 'Home',
       icon: Home,
       view: 'home' as PageView,
-      isActive: currentView === 'home' && !activeVideo,
+      isActive: currentView === 'home',
       onClick: () => handleNavClick('home'),
     },
     {

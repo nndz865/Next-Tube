@@ -32,7 +32,6 @@ export const Sidebar: React.FC = () => {
     toggleSidebar,
     currentView,
     setCurrentView,
-    activeVideo,
     setActiveVideo,
     likedVideoIds,
     watchLaterIds,
@@ -53,15 +52,18 @@ export const Sidebar: React.FC = () => {
   const subItemPad = density === 'compact' ? 'py-1.5' : 'py-2';
 
   const handleNavClick = (view: PageView, category?: string) => {
-    if (currentView === 'watch' && view !== 'watch' && !playbackPreferences.autoMiniPlayer) {
+    if (
+      view === 'shorts' ||
+      (currentView === 'watch' && view !== 'watch' && !playbackPreferences.autoMiniPlayer)
+    ) {
       dismissMiniPlayer();
     }
+    setSearchQuery('');
     setCurrentView(view);
     if (category) {
       setSelectedCategory(category);
     } else if (view === 'home') {
       setSelectedCategory('All');
-      setSearchQuery('');
     }
   };
 
@@ -77,7 +79,7 @@ export const Sidebar: React.FC = () => {
           id="sidebar-nav-home"
           onClick={() => handleNavClick('home')}
           className={`w-full flex items-center gap-4 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors ${
-            currentView === 'home' && !activeVideo
+            currentView === 'home'
               ? 'bg-[var(--bg-active)] text-[var(--text-primary)] font-semibold'
               : 'text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-[#1f1f1f]'
           }`}
@@ -289,6 +291,7 @@ export const Sidebar: React.FC = () => {
                 key={cat.label}
                 id={`explore-cat-${cat.category.replace(/\s+/g, '-').toLowerCase()}`}
                 onClick={() => {
+                  setSearchQuery('');
                   setSelectedCategory(cat.category);
                   setCurrentView('home');
                   setActiveVideo(null);
@@ -425,7 +428,7 @@ export const Sidebar: React.FC = () => {
             { icon: Flame, label: 'Trending', view: 'trending' as PageView },
             { icon: Settings, label: 'Settings', view: 'settings' as PageView },
           ].map((item) => {
-            const isActive = currentView === item.view && !activeVideo;
+            const isActive = currentView === item.view;
             const Icon = item.icon;
             const CustomIcon = item.customIcon;
             return (

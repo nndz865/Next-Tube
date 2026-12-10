@@ -30,6 +30,7 @@ import {
   resolveAuthenticVideoOwner,
 } from '@/lib/youtube-owner';
 import { parseDurationToSeconds } from '@/lib/library';
+import { isEditableElement } from '@/lib/shortcuts';
 
 const TRENDING_QUERIES = [
   '#shorts fyp viral tiktok terbaru 2026',
@@ -144,24 +145,39 @@ export const ShortsView: React.FC = () => {
     [sendCommandToIframe]
   );
 
+  const isPlayingRef = useRef<boolean>(isPlaying);
+  const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const heartTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const tapTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    isPlayingRef.current = isPlaying;
+  }, [isPlaying]);
+
+  useEffect(() => {
+    return () => {
+      if (feedbackTimerRef.current) clearTimeout(feedbackTimerRef.current);
+      if (heartTimerRef.current) clearTimeout(heartTimerRef.current);
+      if (tapTimeoutRef.current) clearTimeout(tapTimeoutRef.current);
+    };
+  }, []);
+
   // Sync mute state via postMessage WITHOUT reloading the Shorts iframe
   const toggleMute = useCallback(() => {
-    setIsMuted((prev) => {
-      const next = !prev;
-      sendShortPlayerCommand(next ? 'mute' : 'unMute');
-      return next;
-    });
+    const next = !isMutedRef.current;
+    isMutedRef.current = next;
+    setIsMuted(next);
+    sendShortPlayerCommand(next ? 'mute' : 'unMute');
   }, [sendShortPlayerCommand]);
 
   // Sync play/pause via postMessage WITHOUT unmounting or restarting the Shorts iframe
   const togglePlayPause = useCallback(() => {
-    setIsPlaying((prev) => {
-      const next = !prev;
-      sendShortPlayerCommand(next ? 'playVideo' : 'pauseVideo');
-      setShowPlayStateFeedback(true);
-      setTimeout(() => setShowPlayStateFeedback(false), 650);
-      return next;
-    });
+    const next = !isPlayingRef.current;
+    isPlayingRef.current = next;
+    setIsPlaying(next);
+    sendShortPlayerCommand(next ? 'playVideo' : 'pauseVideo');
+    setShowPlayStateFeedback(true);
+    if (feedbackTimerRef.current) clearTimeout(feedbackTimerRef.current);
+    feedbackTimerRef.current = setTimeout(() => setShowPlayStateFeedback(false), 650);
   }, [sendShortPlayerCommand]);
 
   // Immediately play the active pre-warmed iframe and pause all neighbors on swipe
@@ -345,9 +361,10 @@ export const ShortsView: React.FC = () => {
     };
   }, [handleNext, handlePrev, shorts.length]);
 
-  // Keyboard navigation
+  // Keyboard navigation (guarded against typing in inputs/modals)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (isEditableElement(e.target) || isCommentsOpenRef.current) return;
       if (e.key === 'ArrowDown') {
         e.preventDefault();
         handleNext();
@@ -356,7 +373,7 @@ export const ShortsView: React.FC = () => {
         handlePrev();
       } else if (e.key === 'm' || e.key === 'M') {
         toggleMute();
-      } else if (e.key === ' ' || e.key === 'k') {
+      } else if (e.key === ' ' || e.key === 'k' || e.key === 'K') {
         e.preventDefault();
         togglePlayPause();
       }
@@ -401,11 +418,11 @@ export const ShortsView: React.FC = () => {
 
     let cancelled = false;
     idsToFetch.forEach((ytId) => {
-      fetchedShortIdsRef.current.add(ytId);
       fetch(`/api/youtube/details?videoId=${encodeURIComponent(ytId)}`)
         .then((res) => (res.ok ? res.json() : null))
         .then((data) => {
           if (!cancelled && data?.video) {
+            fetchedShortIdsRef.current.add(ytId);
             setResolvedShortOwners((prev) => ({
               ...prev,
               [ytId]: data.video,
@@ -432,8 +449,6 @@ export const ShortsView: React.FC = () => {
     }
   };
 
-  const tapTimeoutRef = useRef<NodeJS.Timeout | null>(null);
-
   const handleVideoTap = (short: Video, e: React.MouseEvent) => {
     const clickTime = e.timeStamp;
     const DOUBLE_TAP_THRESHOLD = 280;
@@ -449,7 +464,8 @@ export const ShortsView: React.FC = () => {
         toggleLikeVideo(short.id, short);
       }
       setDoubleTapHeart({ id: short.id, key: Math.floor(clickTime) });
-      setTimeout(() => setDoubleTapHeart(null), 900);
+      if (heartTimerRef.current) clearTimeout(heartTimerRef.current);
+      heartTimerRef.current = setTimeout(() => setDoubleTapHeart(null), 900);
       lastTapTimeRef.current = 0;
     } else {
       lastTapTimeRef.current = clickTime;
@@ -806,7 +822,7 @@ export const ShortsView: React.FC = () => {
                         <MessageSquare className="w-5 h-5 sm:w-5.5 sm:h-5.5" />
                       </button>
                       <span className="text-[11px] font-bold mt-1 text-white drop-shadow-md tracking-tight">
-                        {formatCount(short.commentsCount || 18)}
+                        {short.commentsCount > 0 ? formatCount(short.commentsCount) : 'Komentar'}
                       </span>
                     </div>
 
@@ -916,7 +932,7 @@ export const ShortsView: React.FC = () => {
                         id={`short-subscribe-btn-${index}`}
                         onClick={(e) => {
                           e.stopPropagation();
-                          toggleSubscribe(owner.channelId);
+                          toggleSubscribe(owner.channelId, short.channelId);
                         }}
                         className={`ml-1 text-xs font-semibold px-3.5 py-1.5 rounded-full transition-all active:scale-95 shadow-md cursor-pointer ${
                           isSubscribed

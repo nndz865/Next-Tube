@@ -82,10 +82,24 @@ export const VideoGrid: React.FC<VideoGridProps> = ({
   const [localFilterText, setLocalFilterText] = useState<string>('');
   const deferredLocalFilterText = useDeferredValue(localFilterText);
 
-  // Server-backed YouTube search filters (mapped to native YouTube `sp` protobuf parameters)
-  const [serverUploadDate, setServerUploadDate] = useState<'any' | 'hour' | 'today' | 'week' | 'month' | 'year'>('any');
-  const [serverType, setServerType] = useState<'any' | 'video' | 'shorts' | 'live'>('any');
-  const [serverSort, setServerSort] = useState<'relevance' | 'date' | 'views'>('relevance');
+  // Server-backed YouTube search filters (keyed by searchQuery so new queries auto-reset filters)
+  const [serverFiltersState, setServerFiltersState] = useState<{
+    query: string;
+    uploadDate: 'any' | 'hour' | 'today' | 'week' | 'month' | 'year';
+    type: 'any' | 'video' | 'shorts' | 'live';
+    sort: 'relevance' | 'date' | 'views';
+  }>({
+    query: '',
+    uploadDate: 'any',
+    type: 'any',
+    sort: 'relevance',
+  });
+
+  const activeServerFilters =
+    serverFiltersState.query === searchQuery
+      ? serverFiltersState
+      : { query: searchQuery, uploadDate: 'any' as const, type: 'any' as const, sort: 'relevance' as const };
+  const { uploadDate: serverUploadDate, type: serverType, sort: serverSort } = activeServerFilters;
 
   const applyServerSearchFilters = (next: {
     uploadDate?: 'any' | 'hour' | 'today' | 'week' | 'month' | 'year';
@@ -95,9 +109,7 @@ export const VideoGrid: React.FC<VideoGridProps> = ({
     const uploadDate = next.uploadDate ?? serverUploadDate;
     const type = next.type ?? serverType;
     const sort = next.sort ?? serverSort;
-    setServerUploadDate(uploadDate);
-    setServerType(type);
-    setServerSort(sort);
+    setServerFiltersState({ query: searchQuery, uploadDate, type, sort });
     if (searchQuery.trim()) {
       void searchYouTube(searchQuery.trim(), { uploadDate, type, sort });
     }
@@ -111,8 +123,10 @@ export const VideoGrid: React.FC<VideoGridProps> = ({
     ? 'grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6 gap-x-3 gap-y-5'
     : 'grid grid-cols-1 sm:grid-cols-2 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-x-4 gap-y-8';
 
+  const isSearchActive = currentView === 'home' && Boolean(searchQuery.trim());
+
   const supportsSortFilter =
-    Boolean(searchQuery.trim()) ||
+    isSearchActive ||
     currentView === 'history' ||
     currentView === 'watchLater' ||
     currentView === 'liked' ||
@@ -145,21 +159,21 @@ export const VideoGrid: React.FC<VideoGridProps> = ({
           id,
           youtubeId: rawId,
           title: 'YouTube Video',
-          description: 'Watch video seamlessly on NextTube.',
+          description: '',
           channelTitle: 'YouTube Creator',
           channelId: `c-${rawId}`,
-          channelAvatar: `https://picsum.photos/seed/${rawId}/100/100`,
-          subscriberCount: '100K+',
-          verified: true,
+          channelAvatar: '',
+          subscriberCount: '',
+          verified: false,
           thumbnailUrl: `https://i.ytimg.com/vi/${rawId}/hqdefault.jpg`,
-          views: 25000,
-          likes: 1200,
-          dislikes: 10,
-          uploadedAt: 'Recently',
-          duration: '10:00',
+          views: 0,
+          likes: 0,
+          dislikes: 0,
+          uploadedAt: '',
+          duration: '',
           category: 'YouTube',
-          tags: ['YouTube', 'Video'],
-          commentsCount: 20,
+          tags: ['YouTube'],
+          commentsCount: 0,
         };
       }
       return undefined;
@@ -171,8 +185,6 @@ export const VideoGrid: React.FC<VideoGridProps> = ({
   let displayedVideos: Video[] = [...videos];
   let pageTitle = '';
   let pageIcon = null;
-
-  const isSearchActive = Boolean(searchQuery.trim());
 
   if (isSearchActive) {
     const q = searchQuery.toLowerCase();

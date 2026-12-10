@@ -27,12 +27,15 @@ export function useDeArrow(video: VideoLike | null | undefined) {
     !cleanId.startsWith('v-')
   );
 
-  // Store asynchronous branding data fetched from API
-  const [asyncBranding, setAsyncBranding] = useState<DeArrowBranding | null>(() => {
+  // Store asynchronous branding data keyed by cleanId so recycled cards never show stale branding
+  const [asyncBrandingState, setAsyncBrandingState] = useState<{
+    id: string;
+    branding: DeArrowBranding | null;
+  }>(() => {
     if (isDeArrowActive && cleanId) {
-      return DeArrowService.getCachedBranding(cleanId);
+      return { id: cleanId, branding: DeArrowService.getCachedBranding(cleanId) };
     }
-    return null;
+    return { id: '', branding: null };
   });
 
   const [isLoading, setIsLoading] = useState<boolean>(false);
@@ -49,11 +52,12 @@ export function useDeArrow(video: VideoLike | null | undefined) {
     }
 
     let isSubscribed = true;
+    const requestedId = cleanId;
 
-    DeArrowService.getBranding(cleanId)
+    DeArrowService.getBranding(requestedId)
       .then((branding) => {
         if (isSubscribed) {
-          setAsyncBranding(branding);
+          setAsyncBrandingState({ id: requestedId, branding });
           setIsLoading(false);
         }
       })
@@ -75,7 +79,8 @@ export function useDeArrow(video: VideoLike | null | undefined) {
   let isThumbnailChanged = false;
 
   if (isDeArrowActive && cleanId) {
-    const branding = DeArrowService.getCachedBranding(cleanId) || asyncBranding;
+    const matchedAsync = asyncBrandingState.id === cleanId ? asyncBrandingState.branding : null;
+    const branding = DeArrowService.getCachedBranding(cleanId) || matchedAsync;
     if (branding) {
       if (deArrowSettings.alternativeTitles) {
         const bestTitle = DeArrowService.selectBestTitle(branding, originalTitle);

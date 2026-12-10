@@ -62,7 +62,8 @@ export const GlobalShortcuts: React.FC = () => {
         return;
       }
 
-      // Player-scoped actions require an active video (on WatchPage or visible FloatingMiniPlayer)
+      // Player-scoped actions require an active video and must not conflict with ShortsView controls
+      if (currentView === 'shorts') return;
       const hasActivePlayer =
         Boolean(activeVideo) && (currentView === 'watch' || !isMiniPlayerDismissed);
 

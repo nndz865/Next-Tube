@@ -951,7 +951,7 @@ export async function resolveYouTubeChannelBrowseId(input: {
     } catch {}
   }
 
-  // 2. Fallback: search YouTube InnerTube specifically for the channel name
+  // 2. Fallback: search YouTube InnerTube specifically for the channel name (raw base64 params "EgIQAg==")
   const searchName = (input.title || input.handle || '').replace(/^@/, '').trim();
   if (searchName && !isPlaceholderChannelTitle(searchName)) {
     try {
@@ -960,6 +960,7 @@ export async function resolveYouTubeChannelBrowseId(input: {
         headers: {
           'Content-Type': 'application/json',
           'User-Agent': MODERN_WEB_CLIENT.userAgent,
+          'Accept-Language': 'id-ID,id;q=0.9,en-US;q=0.8,en;q=0.7',
         },
         body: JSON.stringify({
           context: {
@@ -971,28 +972,208 @@ export async function resolveYouTubeChannelBrowseId(input: {
             },
           },
           query: searchName,
-          params: 'EgIQAg%3D%3D', // Filter: Channels only
+          params: 'EgIQAg==', // Filter: Channels only
         }),
         signal: AbortSignal.timeout(4500),
       });
       if (res.ok) {
         const d = await res.json();
-        let foundId: string | null = null;
+        const candidates: { id: string; title: string; handle: string }[] = [];
         const walk = (n: any) => {
-          if (!n || typeof n !== 'object' || foundId) return;
-          if (n.channelRenderer?.channelId && isRealYouTubeChannelId(n.channelRenderer.channelId)) {
-            foundId = n.channelRenderer.channelId;
+          if (!n || typeof n !== 'object' || candidates.length >= 10) return;
+          const cr = n.channelRenderer;
+          if (cr?.channelId && isRealYouTubeChannelId(cr.channelId)) {
+            const crTitle =
+              cr.title?.simpleText ||
+              cr.title?.runs?.map((r: any) => r.text).join('') ||
+              '';
+            const crHandle =
+              cr.navigationEndpoint?.browseEndpoint?.canonicalBaseUrl?.replace(/^\//, '') || '';
+            candidates.push({
+              id: cr.channelId,
+              title: String(crTitle).trim(),
+              handle: String(crHandle).trim(),
+            });
             return;
           }
-          for (const k of Object.keys(n)) walk(n[k]);
+          for (const k of Object.keys(n)) {
+            if (k === 'frameworkUpdates' || k === 'responseContext') continue;
+            walk(n[k]);
+          }
         };
         walk(d);
-        if (foundId) return foundId;
+        if (candidates.length > 0) {
+          const targetLower = searchName.toLowerCase();
+          const targetCompact = targetLower.replace(/\s+/g, '');
+          const exact =
+            candidates.find((c) => c.title.toLowerCase() === targetLower) ||
+            candidates.find((c) => c.handle.replace(/^@/, '').toLowerCase() === targetCompact) ||
+            candidates.find((c) => c.title.toLowerCase().replace(/\s+/g, '') === targetCompact) ||
+            candidates[0];
+          if (exact?.id) return exact.id;
+        }
       }
     } catch {}
   }
 
   return null;
+}
+
+export interface YouTubeChannelProfile {
+  id: string;
+  title: string;
+  avatar: string;
+  banner: string;
+  handle: string;
+  subscribers: string;
+  verified: boolean;
+  videosCount: number;
+  description: string;
+  joinedDate: string;
+  viewsCount: string;
+}
+
+/**
+ * Fetches an authentic YouTube channel profile directly via InnerTube `/browse`.
+ * Prioritizes exact 24-char `UC...` channelId, then verified `@handle`, then exact channel search.
+ */
+export async function fetchChannelProfileViaInnerTube(input: {
+  channelId?: string;
+  handle?: string;
+  title?: string;
+}): Promise<YouTubeChannelProfile | null> {
+  const browseId = await resolveYouTubeChannelBrowseId(input);
+  if (!browseId) return null;
+
+  try {
+    const res = await fetch('https://www.youtube.com/youtubei/v1/browse', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'User-Agent': MODERN_WEB_CLIENT.userAgent,
+        'Accept-Language': 'id-ID,id;q=0.9,en-US;q=0.8,en;q=0.7',
+      },
+      body: JSON.stringify({
+        context: {
+          client: {
+            hl: 'id',
+            gl: 'ID',
+            clientName: MODERN_WEB_CLIENT.clientName,
+            clientVersion: MODERN_WEB_CLIENT.clientVersion,
+          },
+        },
+        browseId,
+      }),
+      signal: AbortSignal.timeout(5500),
+    });
+
+    if (!res.ok) return null;
+    const data = await res.json();
+
+    const meta = data?.metadata?.channelMetadataRenderer || {};
+    const pageHeaderVM = data?.header?.pageHeaderRenderer?.content?.pageHeaderViewModel;
+    const c4Header = data?.header?.c4TabbedHeaderRenderer;
+
+    const realId =
+      (isRealYouTubeChannelId(meta.externalId) && meta.externalId) ||
+      (isRealYouTubeChannelId(c4Header?.channelId) && c4Header.channelId) ||
+      browseId;
+
+    const title =
+      pageHeaderVM?.title?.dynamicTextViewModel?.text?.content ||
+      meta.title ||
+      c4Header?.title ||
+      input.title ||
+      'YouTube Channel';
+
+    const metaRows =
+      pageHeaderVM?.metadata?.contentMetadataViewModel?.metadataRows || [];
+    const allMetaTexts: string[] = [];
+    for (const row of metaRows) {
+      for (const part of row?.metadataParts || []) {
+        const txt = part?.text?.content;
+        if (typeof txt === 'string' && txt.trim()) allMetaTexts.push(txt.trim());
+      }
+    }
+
+    const handleFromRows = allMetaTexts.find((t) => t.startsWith('@'));
+    const vanityUrl = typeof meta.vanityChannelUrl === 'string' ? meta.vanityChannelUrl : '';
+    const handleFromVanity = vanityUrl.includes('/@')
+      ? `@${vanityUrl.split('/@')[1].split(/[/?#]/)[0]}`
+      : '';
+    const handle = handleFromRows || handleFromVanity || (input.handle?.startsWith('@') ? input.handle : '');
+
+    const rawSubText =
+      allMetaTexts.find((t) => /subscriber|pelanggan|pengikut/i.test(t)) ||
+      c4Header?.subscriberCountText?.simpleText ||
+      (Array.isArray(c4Header?.subscriberCountText?.runs)
+        ? c4Header.subscriberCountText.runs.map((r: any) => r.text).join('')
+        : '') ||
+      '';
+    const cleanSubscribers = rawSubText
+      .replace(/\s*(?:subscribers?|pelanggan|pengikut|abonnés|suscriptores)\s*$/i, '')
+      .trim();
+
+    const rawVideosText =
+      allMetaTexts.find((t) => /\b\d[\d.,]*\s*(?:rb|k|jt|m)?\s*video/i.test(t)) ||
+      c4Header?.videosCountText?.simpleText ||
+      '';
+    const videosCount = rawVideosText ? parseYouTubeViews(rawVideosText, null, 0) : 0;
+
+    const avatarSources =
+      pageHeaderVM?.image?.decoratedAvatarViewModel?.avatar?.avatarViewModel?.image?.sources ||
+      meta.avatar?.thumbnails ||
+      c4Header?.avatar?.thumbnails ||
+      [];
+    let avatar =
+      Array.isArray(avatarSources) && avatarSources.length > 0
+        ? avatarSources[avatarSources.length - 1]?.url || ''
+        : '';
+    if (avatar && avatar.includes('=s')) {
+      avatar = avatar.replace(/=s\d+[^"]*/, '=s900-c-k-c0x00ffffff-no-rj');
+    }
+
+    const bannerSources =
+      pageHeaderVM?.banner?.imageBannerViewModel?.image?.sources ||
+      c4Header?.banner?.thumbnails ||
+      c4Header?.tvBanner?.thumbnails ||
+      [];
+    let banner =
+      Array.isArray(bannerSources) && bannerSources.length > 0
+        ? bannerSources[bannerSources.length - 1]?.url || ''
+        : '';
+    if (banner && (banner.includes('=w') || banner.includes('=s'))) {
+      banner = banner.replace(/=w\d+[^"]*/, '=w2560-fcrop64=1,00005a57ffffa5a8-k-c0xffffffff-no-nd-rj');
+    }
+
+    const description =
+      pageHeaderVM?.description?.descriptionPreviewViewModel?.description?.content ||
+      meta.description ||
+      '';
+
+    const verified = Boolean(
+      pageHeaderVM?.title?.dynamicTextViewModel?.text?.attachmentRuns?.length ||
+        c4Header?.badges?.length
+    );
+
+    return {
+      id: realId,
+      title,
+      avatar:
+        avatar ||
+        `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(title)}&backgroundColor=e11d48,2563eb`,
+      banner,
+      handle,
+      subscribers: cleanSubscribers,
+      verified,
+      videosCount,
+      description,
+      joinedDate: 'Bergabung di YouTube',
+      viewsCount: '',
+    };
+  } catch {
+    return null;
+  }
 }
 
 export interface ChannelVideosPageResult {
