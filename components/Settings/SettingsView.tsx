@@ -32,8 +32,12 @@ import {
   Smartphone,
   Lock,
   Unlock,
+  QrCode,
+  Languages,
 } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
+import { useLanguage } from '@/context/LanguageContext';
+import { DeviceSyncModal } from '@/components/Library/DeviceSyncModal';
 import { CATEGORY_LABELS } from '@/lib/sponsorblock';
 import {
   ACCENT_PRESETS,
@@ -138,8 +142,10 @@ export const SettingsView: React.FC = () => {
     importValidatedBackup,
     importSubscriptions,
   } = useApp();
+  const { locale, setLocale, t } = useLanguage();
 
   const [activeSection, setActiveSection] = useState<SettingsSection>('main');
+  const [isDeviceSyncOpen, setIsDeviceSyncOpen] = useState(false);
   const [backupNotice, setBackupNotice] = useState<string | null>(null);
   const [importPreview, setImportPreview] = useState<BackupValidationResult | null>(null);
   const [importMode, setImportMode] = useState<'merge' | 'replace'>('merge');
@@ -453,6 +459,49 @@ export const SettingsView: React.FC = () => {
                 >
                   <Keyboard className="w-4 h-4" />
                   <span>View Shortcuts</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Interface Language (ID / EN) */}
+            <div className="p-4 rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-default)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <div className="w-9 h-9 rounded-xl accent-soft-bg accent-text flex items-center justify-center shrink-0">
+                  <Languages className="w-4.5 h-4.5" />
+                </div>
+                <div>
+                  <h4 className="text-sm font-bold text-gray-900 dark:text-white">
+                    {t('settings.languageTitle')}
+                  </h4>
+                  <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                    {t('settings.languageDesc')}
+                  </p>
+                </div>
+              </div>
+              <div className="inline-flex rounded-xl bg-[var(--bg-main)] border border-[var(--border-default)] p-1 shrink-0">
+                <button
+                  id="settings-lang-id-btn"
+                  type="button"
+                  onClick={() => setLocale('id')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                    locale === 'id'
+                      ? 'accent-bg text-white shadow-xs'
+                      : 'text-gray-600 dark:text-gray-300 hover:bg-[var(--bg-hover)]'
+                  }`}
+                >
+                  Indonesia (ID)
+                </button>
+                <button
+                  id="settings-lang-en-btn"
+                  type="button"
+                  onClick={() => setLocale('en')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                    locale === 'en'
+                      ? 'accent-bg text-white shadow-xs'
+                      : 'text-gray-600 dark:text-gray-300 hover:bg-[var(--bg-hover)]'
+                  }`}
+                >
+                  English (EN)
                 </button>
               </div>
             </div>
@@ -1293,6 +1342,24 @@ export const SettingsView: React.FC = () => {
 
             <div className="space-y-3">
               <button
+                id="settings-open-device-sync-btn"
+                type="button"
+                onClick={() => setIsDeviceSyncOpen(true)}
+                className="w-full flex items-center justify-between p-4 rounded-2xl bg-[var(--bg-secondary)] border border-[var(--accent)]/40 hover:bg-[var(--bg-hover)] text-gray-900 dark:text-white transition-colors cursor-pointer"
+              >
+                <div className="flex items-center gap-3 text-left">
+                  <QrCode className="w-5 h-5 accent-text shrink-0" />
+                  <div>
+                    <p className="text-sm font-bold">{t('sync.title')}</p>
+                    <p className="text-xs text-gray-500 dark:text-gray-400">
+                      {t('sync.subtitle')}
+                    </p>
+                  </div>
+                </div>
+                <span className="text-xs font-bold accent-text shrink-0 ml-2">QR / PIN</span>
+              </button>
+
+              <button
                 onClick={handleExportBackup}
                 className="w-full flex items-center justify-between p-4 rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-default)] hover:bg-[var(--bg-hover)] text-gray-900 dark:text-white transition-colors cursor-pointer"
               >
@@ -2095,7 +2162,7 @@ export const SettingsView: React.FC = () => {
                 Periksa untuk pembaruan
               </h2>
               <p className="text-xs text-gray-500 dark:text-gray-400 truncate mt-0.5">
-                v2.6.0 &bull; PWA, Offline Cache &amp; SANN404 FORUM GROUP
+                v2.8.0 &bull; PWA, E2EE Device Sync, Transcripts &amp; SANN404 FORUM GROUP
               </p>
             </div>
           </button>
@@ -2104,6 +2171,11 @@ export const SettingsView: React.FC = () => {
         /* SUB-SETTING PAGE (Matching Screenshot 2) */
         renderSubSection()
       )}
+
+      <DeviceSyncModal
+        isOpen={isDeviceSyncOpen}
+        onClose={() => setIsDeviceSyncOpen(false)}
+      />
     </div>
   );
 };

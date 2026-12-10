@@ -33,8 +33,10 @@ import {
 import { useApp } from '@/context/AppContext';
 import { CommentSection } from './CommentSection';
 import { YouTubePlayer } from './YouTubePlayer';
+import { TranscriptPanel } from './TranscriptPanel';
 import { Video } from '@/types';
 import { useDeArrow } from '@/hooks/useDeArrow';
+import { useMediaSession } from '@/hooks/useMediaSession';
 import { formatCompactViews, formatExactViews } from '@/lib/youtube-views';
 import {
   isPlaceholderChannelTitle,
@@ -232,6 +234,9 @@ export const WatchPage: React.FC = () => {
     reorderQueue,
     clearQueue,
     consumeNextInQueue,
+    isPlayerPlaying,
+    playerCurrentTime,
+    playerDuration,
   } = useApp();
 
   const { title: watchVideoTitle } = useDeArrow(activeVideo);
@@ -624,6 +629,31 @@ export const WatchPage: React.FC = () => {
       .map((id) => byId.get(id))
       .filter((v): v is Video => Boolean(v));
   }, [queueVideoIds, videos, savedVideosMap]);
+
+  const displayTitleForSession =
+    (watchVideoTitle && !isPlaceholderVideoTitle(watchVideoTitle) ? watchVideoTitle : '') ||
+    liveDetails?.title ||
+    activeVideo?.title ||
+    '';
+  const displayArtistForSession =
+    resolvedOwner?.channelTitle || activeVideo?.channelTitle || '';
+
+  useMediaSession({
+    enabled: Boolean(activeVideo),
+    title: displayTitleForSession,
+    artist: displayArtistForSession,
+    youtubeId: activeVideo?.youtubeId,
+    artworkUrl: activeVideo?.thumbnailUrl,
+    isPlaying: isPlayerPlaying,
+    duration: playerDuration,
+    position: playerCurrentTime,
+    playbackRate: playbackPreferences.defaultPlaybackRate,
+    onPlay: () => dispatchPlayerCommand('toggle-play'),
+    onPause: () => dispatchPlayerCommand('toggle-play'),
+    onSeekBackward: () => dispatchPlayerCommand('seek-delta', -10),
+    onSeekForward: () => dispatchPlayerCommand('seek-delta', 10),
+    onNextTrack: queueVideoIds.length > 0 ? () => consumeNextInQueue() : undefined,
+  });
 
   if (!activeVideo) return null;
 
@@ -1068,6 +1098,16 @@ export const WatchPage: React.FC = () => {
               </button>
             </div>
           </Surface>
+
+          {/* Interactive YouTube Transcript & Search-in-Video */}
+          <TranscriptPanel
+            youtubeId={activeVideo.youtubeId}
+            currentTime={playerCurrentTime}
+            onSeekTo={(secs) => {
+              dispatchPlayerCommand('seek-to', secs);
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+          />
 
           {/* All Authentic Videos from This YouTube Account */}
           {(isLoadingChannelUploads || activeChannelVideos.length > 0) && (

@@ -22,6 +22,7 @@ import {
   ListVideo,
 } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
+import { useLanguage } from '@/context/LanguageContext';
 import { PageView } from '@/types';
 import { NextTubeLogo } from '@/components/Navbar/NextTubeLogo';
 import { ShortsIcon } from '@/components/Icons/ShortsIcon';
@@ -46,6 +47,7 @@ export const Sidebar: React.FC = () => {
     playbackPreferences,
     dismissMiniPlayer,
   } = useApp();
+  const { t } = useLanguage();
 
   const { sidebar: sidebarCfg, density } = personalization;
   const itemPad = density === 'compact' ? 'py-1.5' : 'py-2.5';
@@ -85,7 +87,7 @@ export const Sidebar: React.FC = () => {
           }`}
         >
           <Home className="w-5 h-5 shrink-0" />
-          <span className="truncate">Home</span>
+          <span className="truncate">{t('nav.home')}</span>
         </button>
 
         <button
@@ -101,7 +103,7 @@ export const Sidebar: React.FC = () => {
             className={`w-5 h-5 shrink-0 ${currentView === 'shorts' ? 'text-red-600 dark:text-red-400' : 'text-gray-700 dark:text-gray-300'}`}
             isActive={currentView === 'shorts'}
           />
-          <span className="truncate">Shorts</span>
+          <span className="truncate">{t('nav.shorts')}</span>
         </button>
 
         <button
@@ -115,7 +117,7 @@ export const Sidebar: React.FC = () => {
         >
           <div className="flex items-center gap-4 min-w-0">
             <Tv className="w-5 h-5 shrink-0 text-blue-500" />
-            <span className="truncate">Langganan</span>
+            <span className="truncate">{t('nav.subscriptions')}</span>
           </div>
           {subscribedChannelIds.length > 0 && (
             <span className="text-xs px-2 py-0.5 rounded-full bg-blue-100 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 font-bold shrink-0">
@@ -134,7 +136,7 @@ export const Sidebar: React.FC = () => {
           }`}
         >
           <Flame className="w-5 h-5 text-red-500 shrink-0" />
-          <span className="truncate">Trending</span>
+          <span className="truncate">{t('nav.trending')}</span>
         </button>
 
         <button
@@ -148,7 +150,7 @@ export const Sidebar: React.FC = () => {
         >
           <div className="flex items-center gap-4 min-w-0">
             <FolderHeart className="w-5 h-5 shrink-0 accent-text" />
-            <span className="truncate">Library</span>
+            <span className="truncate">{t('nav.library')}</span>
           </div>
           {playlists.length > 0 && (
             <span className="text-xs text-gray-400 font-mono shrink-0">{playlists.length}</span>
@@ -165,7 +167,7 @@ export const Sidebar: React.FC = () => {
           }`}
         >
           <Settings className="w-5 h-5 shrink-0" />
-          <span className="truncate">Settings</span>
+          <span className="truncate">{t('nav.settings')}</span>
         </button>
       </div>
 
@@ -173,7 +175,7 @@ export const Sidebar: React.FC = () => {
       {sidebarCfg.showSavedShortcuts && (
         <div className="pt-3 pb-3 border-b border-gray-200 dark:border-[#272727] space-y-1">
           <div className="px-3 py-1 text-xs font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400">
-            Saved &amp; History
+            {t('nav.savedSection')}
           </div>
 
           <button
@@ -187,7 +189,7 @@ export const Sidebar: React.FC = () => {
           >
             <div className="flex items-center gap-4 min-w-0">
               <History className="w-5 h-5 shrink-0 text-amber-500" />
-              <span className="truncate">History</span>
+              <span className="truncate">{t('nav.history')}</span>
             </div>
             <span className="text-xs text-gray-400 font-mono shrink-0">{historyVideoIds.length}</span>
           </button>
@@ -203,7 +205,7 @@ export const Sidebar: React.FC = () => {
           >
             <div className="flex items-center gap-4 min-w-0">
               <Clock className="w-5 h-5 shrink-0 text-emerald-500" />
-              <span className="truncate">Watch Later</span>
+              <span className="truncate">{t('nav.watchLater')}</span>
             </div>
             <span className="text-xs text-gray-400 font-mono shrink-0">{watchLaterIds.length}</span>
           </button>
@@ -219,7 +221,7 @@ export const Sidebar: React.FC = () => {
           >
             <div className="flex items-center gap-4 min-w-0">
               <ThumbsUp className="w-5 h-5 shrink-0 text-rose-500" />
-              <span className="truncate">Liked Videos</span>
+              <span className="truncate">{t('nav.liked')}</span>
             </div>
             <span className="text-xs text-gray-400 font-mono shrink-0">{likedVideoIds.length}</span>
           </button>
@@ -421,12 +423,12 @@ export const Sidebar: React.FC = () => {
         /* MINI SIDEBAR (desktop collapsed) */
         <aside className="hidden md:flex flex-col items-center w-18 shrink-0 sticky top-14 h-[calc(100vh-3.5rem)] py-3 bg-[var(--bg-main)] border-r border-[var(--border-default)] select-none z-30 transition-all">
           {[
-            { icon: Home, label: 'Home', view: 'home' as PageView },
-            { customIcon: ShortsIcon, label: 'Shorts', view: 'shorts' as PageView },
-            { icon: Tv, label: 'Langganan', view: 'subscriptions' as PageView },
-            { icon: FolderHeart, label: 'Library', view: 'library' as PageView },
-            { icon: Flame, label: 'Trending', view: 'trending' as PageView },
-            { icon: Settings, label: 'Settings', view: 'settings' as PageView },
+            { icon: Home, label: t('nav.home'), view: 'home' as PageView },
+            { customIcon: ShortsIcon, label: t('nav.shorts'), view: 'shorts' as PageView },
+            { icon: Tv, label: t('nav.subscriptions'), view: 'subscriptions' as PageView },
+            { icon: FolderHeart, label: t('nav.library'), view: 'library' as PageView },
+            { icon: Flame, label: t('nav.trending'), view: 'trending' as PageView },
+            { icon: Settings, label: t('nav.settings'), view: 'settings' as PageView },
           ].map((item) => {
             const isActive = currentView === item.view;
             const Icon = item.icon;

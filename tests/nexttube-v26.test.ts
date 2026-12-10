@@ -73,6 +73,25 @@ import {
   computeSeekSeconds,
   parseYouTubeIframeMessage,
 } from '@/lib/shorts-player';
+import {
+  TRANSLATIONS,
+  translate,
+  normalizeLocale,
+} from '@/lib/i18n';
+import {
+  parseTimedTextJson3,
+  parseTimedTextXml,
+  searchTranscriptCues,
+  formatCueTimestamp,
+} from '@/lib/transcript';
+import {
+  generatePairingPin,
+  buildCompactSyncBackup,
+  packEncryptedSyncToken,
+  unpackEncryptedSyncToken,
+  isDeviceSyncToken,
+} from '@/lib/device-sync';
+import { generateQrMatrix, buildQrSvgPath } from '@/lib/qr-svg';
 import type { Video } from '@/types';
 
 function makeVideo(overrides: Partial<Video> = {}): Video {
@@ -949,4 +968,119 @@ test('InnerTube fixture parsers extract authentic comments (modern + classic) an
   assert.equal(parsedPlaylists.playlists[0].firstVideoId, 'dQw4w9WgXcQ');
   assert.equal(parsedPlaylists.playlists[1].playlistId, 'PLClassicPlaylist002');
   assert.equal(parsedPlaylists.playlists[1].videoCount, 9);
+});
+
+test('i18n dictionary maintains 100% ID/EN key parity and supports variable interpolation', () => {
+  const idKeys = Object.keys(TRANSLATIONS.id).sort();
+  const enKeys = Object.keys(TRANSLATIONS.en).sort();
+  assert.deepEqual(idKeys, enKeys);
+  assert.ok(idKeys.length >= 40);
+
+  for (const key of idKeys) {
+    assert.ok(TRANSLATIONS.id[key as keyof typeof TRANSLATIONS.id].trim().length > 0);
+    assert.ok(TRANSLATIONS.en[key as keyof typeof TRANSLATIONS.en].trim().length > 0);
+  }
+
+  assert.equal(normalizeLocale('EN'), 'en');
+  assert.equal(normalizeLocale('id'), 'id');
+  assert.equal(normalizeLocale('invalid'), 'id');
+  assert.equal(translate('en', 'transcript.linesCount', { count: 42 }), '42 lines');
+  assert.equal(translate('id', 'transcript.linesCount', { count: 42 }), '42 baris');
+});
+
+test('YouTube transcript parsers extract JSON3, classic XML, and srv3 captions with search filtering', () => {
+  assert.equal(formatCueTimestamp(0), '0:00');
+  assert.equal(formatCueTimestamp(125), '2:05');
+  assert.equal(formatCueTimestamp(3661), '1:01:01');
+
+  const json3Cues = parseTimedTextJson3({
+    events: [
+      { tStartMs: 1200, dDurationMs: 3000, segs: [{ utf8: 'Welcome to ' }, { utf8: 'NextTube &amp; React!' }] },
+      { tStartMs: 65000, dDurationMs: 4000, segs: [{ utf8: '   ' }] },
+      { tStartMs: 125000, dDurationMs: 2500, segs: [{ utf8: 'SponsorBlock&#39;s magic' }] },
+    ],
+  });
+  assert.equal(json3Cues.length, 2);
+  assert.equal(json3Cues[0].text, 'Welcome to NextTube & React!');
+  assert.equal(json3Cues[0].formattedTime, '0:01');
+  assert.equal(json3Cues[1].text, "SponsorBlock's magic");
+  assert.equal(json3Cues[1].formattedTime, '2:05');
+
+  const xmlClassic = parseTimedTextXml(
+    '<transcript><text start="5.4" dur="2.1">Halo &quot;dunia&quot;</text><text start="70" dur="3">Tutorial Next.js</text></transcript>'
+  );
+  assert.equal(xmlClassic.length, 2);
+  assert.equal(xmlClassic[0].text, 'Halo "dunia"');
+  assert.equal(xmlClassic[1].formattedTime, '1:10');
+
+  const xmlSrv3 = parseTimedTextXml(
+    '<timedtext><body><p t="12000" d="3500"><s>Line</s> <s>one</s></p></body></timedtext>'
+  );
+  assert.equal(xmlSrv3.length, 1);
+  assert.equal(xmlSrv3[0].text, 'Line one');
+  assert.equal(xmlSrv3[0].formattedTime, '0:12');
+
+  const matched = searchTranscriptCues(xmlClassic, 'next.js');
+  assert.equal(matched.length, 1);
+  assert.equal(matched[0].formattedTime, '1:10');
+});
+
+test('E2EE Device Sync compresses, encrypts, decrypts, and generates valid ISO QR SVG matrices', async () => {
+  const pin = generatePairingPin();
+  assert.match(pin, /^\d{6}$/);
+
+  const v1 = makeVideo({ id: 'yt-sync0000001' });
+  const fullPayload = createBackupPayload({
+    subscribedChannelIds: ['UC1234567890123456789012'],
+    channels: [],
+    likedVideoIds: [v1.id],
+    dislikedVideoIds: [],
+    watchLaterIds: [v1.id],
+    historyVideoIds: [v1.id],
+    savedVideosMap: { [v1.id]: v1 },
+    playlists: [],
+    playlistFolders: [],
+    searchHistoryEntries: [],
+    watchProgressMap: {},
+    isDarkMode: true,
+    personalization: DEFAULT_PERSONALIZATION_SETTINGS,
+    playback: DEFAULT_PLAYBACK_PREFERENCES,
+    sponsorBlock: DEFAULT_SPONSORBLOCK_SETTINGS,
+    deArrow: { enabled: true, alternativeTitles: true, alternativeThumbnails: true },
+  });
+
+  const compact = buildCompactSyncBackup(fullPayload);
+  assert.deepEqual(compact.data.savedVideosMap, {});
+  assert.deepEqual(compact.data.subscribedChannelIds, ['UC1234567890123456789012']);
+
+  const packed = await packEncryptedSyncToken(JSON.stringify(compact), pin, 12_000);
+  assert.equal(isDeviceSyncToken(packed.token), true);
+  assert.equal(packed.qrEligible, true);
+
+  const unpackedJson = await unpackEncryptedSyncToken(packed.token, pin);
+  const validated = validateAndParseBackup(unpackedJson);
+  assert.equal(validated.ok, true);
+  if (validated.ok) {
+    assert.deepEqual(validated.data.subscribedChannelIds, ['UC1234567890123456789012']);
+    assert.deepEqual(validated.data.watchLaterIds, [v1.id]);
+  }
+
+  await assert.rejects(() => unpackEncryptedSyncToken(packed.token, '000000'), /Incorrect Pairing PIN/);
+
+  const qr = generateQrMatrix(packed.token);
+  assert.ok(qr !== null);
+  if (qr) {
+    assert.equal(qr.size, qr.version * 4 + 17);
+    assert.equal(qr.modules.length, qr.size);
+    // Verify top-left finder pattern center (3x3 dark block at [2..4][2..4])
+    assert.equal(qr.modules[0][0], true);
+    assert.equal(qr.modules[3][3], true);
+    assert.equal(qr.modules[1][1], false);
+    // Verify dark module at [size - 8][8]
+    assert.equal(qr.modules[qr.size - 8][8], true);
+
+    const svg = buildQrSvgPath(qr, 4);
+    assert.equal(svg.viewBoxSize, qr.size + 8);
+    assert.ok(svg.pathData.startsWith('M'));
+  }
 });

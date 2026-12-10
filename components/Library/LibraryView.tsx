@@ -32,8 +32,10 @@ import {
   Users,
   Lock,
   Unlock,
+  QrCode,
 } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
+import { useLanguage } from '@/context/LanguageContext';
 import {
   CustomPlaylist,
   DurationFilter,
@@ -65,6 +67,7 @@ import {
 import { getStorageUsageReport, StorageEstimateReport } from '@/lib/indexedDB';
 import { VideoCard } from '@/components/Feed/VideoCard';
 import { SmoothThumbnail } from '@/components/Feed/SmoothThumbnail';
+import { DeviceSyncModal } from '@/components/Library/DeviceSyncModal';
 
 type LibraryTab = 'playlists' | 'smart' | 'all' | 'tools';
 
@@ -113,8 +116,10 @@ export const LibraryView: React.FC = () => {
     setSearchQuery,
     personalization,
   } = useApp();
+  const { t } = useLanguage();
 
   const [activeTab, setActiveTab] = useState<LibraryTab>('playlists');
+  const [isDeviceSyncOpen, setIsDeviceSyncOpen] = useState(false);
   const [selectedFolderId, setSelectedFolderId] = useState<string | 'all' | 'root'>('all');
   const [activePlaylistId, setActivePlaylistId] = useState<string | null>(null);
   const [activeSmartId, setActiveSmartId] = useState<string | null>(null);
@@ -606,6 +611,15 @@ export const LibraryView: React.FC = () => {
 
         {/* Quick Links to Built-in Lists */}
         <div className="flex items-center gap-2 flex-wrap">
+          <button
+            type="button"
+            id="library-open-device-sync-btn"
+            onClick={() => setIsDeviceSyncOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl accent-bg text-white text-xs font-semibold shadow-xs cursor-pointer"
+          >
+            <QrCode className="w-3.5 h-3.5" />
+            <span>{t('sync.openBtn')}</span>
+          </button>
           <button
             type="button"
             onClick={() => {
@@ -1582,6 +1596,10 @@ export const LibraryView: React.FC = () => {
           </section>
         </div>
       )}
+      <DeviceSyncModal
+        isOpen={isDeviceSyncOpen}
+        onClose={() => setIsDeviceSyncOpen(false)}
+      />
     </div>
   );
 };

@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useApp } from '@/context/AppContext';
+import { useMediaSession } from '@/hooks/useMediaSession';
 import { Video } from '@/types';
 import {
   ThumbsUp,
@@ -306,6 +307,20 @@ export const ShortsView: React.FC = () => {
       scrollToIndex(prevIdx, 'smooth');
     }
   }, [scrollToIndex]);
+
+  const currentShortForMedia = shorts[activeIndex] || null;
+  useMediaSession({
+    enabled: Boolean(currentShortForMedia),
+    title: currentShortForMedia?.title,
+    artist: currentShortForMedia?.channelTitle,
+    youtubeId: currentShortForMedia?.youtubeId,
+    artworkUrl: currentShortForMedia?.thumbnailUrl,
+    isPlaying,
+    onPlay: togglePlayPause,
+    onPause: togglePlayPause,
+    onNextTrack: activeIndex < shorts.length - 1 ? handleNext : undefined,
+    onPreviousTrack: activeIndex > 0 ? handlePrev : undefined,
+  });
 
   // Smooth desktop mouse-wheel & trackpad navigation (1 gesture = 1 Short, fixes mandatory snap-back lock)
   const wheelLockUntilRef = useRef<number>(0);
