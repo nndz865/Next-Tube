@@ -126,7 +126,7 @@ interface AppContextType {
   activeChannel: Channel | null;
   setActiveChannel: (channel: Channel | null) => void;
   openChannel: (channelOrTitle: Channel | string, fallbackAvatar?: string, channelId?: string, handle?: string) => void;
-  updateChannelInState: (updated: Channel) => void;
+  updateChannelInState: (updated: Channel, previousId?: string) => void;
   minimizeWatchToPopUp: () => void;
 
   selectedCategory: string;
@@ -1624,6 +1624,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
           (activeVideo && (activeVideo.channelId === channelId || activeVideo.channelTitle.toLowerCase() === channelId.toLowerCase()) ? activeVideo : null);
 
         const cleanTitle = matchingVideo?.channelTitle || channelId.replace(/^c-/, '');
+        const realUcId = channelId.startsWith('UC') && channelId.length === 24 ? channelId : '';
         const newChannel: Channel = {
           id: channelId,
           title: cleanTitle,
@@ -1631,7 +1632,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
             matchingVideo?.channelAvatar ||
             `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(cleanTitle)}&backgroundColor=e11d48,2563eb,d97706`,
           banner: '',
-          handle: `@${cleanTitle.replace(/\s+/g, '').toLowerCase()}`,
+          handle: matchingVideo?.channelHandle || '',
           subscribers: matchingVideo?.subscriberCount || '',
           verified: matchingVideo?.verified ?? true,
           isSubscribed: true,
@@ -1642,8 +1643,12 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
         };
         nextChannels = [newChannel, ...prev];
 
-        // Background live fetch for real YouTube subscribers and banner
-        fetch(`/api/youtube/channel?q=${encodeURIComponent(cleanTitle || channelId)}`)
+        // Background live fetch for real YouTube subscribers and banner (prioritizing real UC... ID)
+        const subParams = new URLSearchParams();
+        if (realUcId) subParams.set('channelId', realUcId);
+        if (matchingVideo?.channelHandle) subParams.set('handle', matchingVideo.channelHandle);
+        if (cleanTitle) subParams.set('title', cleanTitle);
+        fetch(`/api/youtube/channel?${subParams.toString()}`)
           .then((res) => res.json())
           .then((data) => {
             if (data?.channel) {
@@ -1789,10 +1794,18 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     });
   };
 
-  const updateChannelInState = useCallback((updated: Channel) => {
+  const updateChannelInState = useCallback((updated: Channel, previousId?: string) => {
     if (!updated || !updated.id) return;
+    const norm = (s?: string) => (s || '').replace(/^@/, '').trim().toLowerCase();
+    const matchesChannel = (c: Channel) =>
+      c.id === updated.id ||
+      (previousId && c.id === previousId) ||
+      norm(c.title) === norm(updated.title) ||
+      (Boolean(c.handle) && Boolean(updated.handle) && norm(c.handle) === norm(updated.handle)) ||
+      (Boolean(updated.handle) && norm(c.title) === norm(updated.handle));
+
     setChannels((prev) => {
-      const index = prev.findIndex((c) => c.id === updated.id || c.title.toLowerCase() === updated.title.toLowerCase());
+      const index = prev.findIndex(matchesChannel);
       if (index >= 0) {
         const next = [...prev];
         next[index] = { ...next[index], ...updated };
@@ -1802,7 +1815,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     });
 
     setActiveChannel((prev) => {
-      if (prev && (prev.id === updated.id || prev.title.toLowerCase() === updated.title.toLowerCase())) {
+      if (prev && matchesChannel(prev)) {
         return { ...prev, ...updated };
       }
       return prev;
@@ -1817,44 +1830,88 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
       handle?: string
     ) => {
       let matchedChannel: Channel | null = null;
+      const explicitUcId =
+        channelId && channelId.startsWith('UC') && channelId.length === 24 ? channelId : '';
+      const explicitRealHandle =
+        handle && handle.trim().startsWith('@') ? handle.trim() : '';
+
       if (typeof channelOrTitle === 'object' && channelOrTitle !== null) {
         matchedChannel = channelOrTitle;
       } else {
         const titleOrId = String(channelOrTitle).trim();
-        const candidateId = channelId || (titleOrId.startsWith('c-') || titleOrId.startsWith('UC') ? titleOrId : '');
-        
+        const candidateId =
+          explicitUcId ||
+          channelId ||
+          (titleOrId.startsWith('c-') || titleOrId.startsWith('UC') ? titleOrId : '');
+
         matchedChannel =
           channels.find(
             (c) =>
+              (explicitUcId && c.id === explicitUcId) ||
               (candidateId && c.id === candidateId) ||
               c.id === titleOrId ||
               c.title.toLowerCase() === titleOrId.toLowerCase() ||
               (c.handle && c.handle.toLowerCase() === titleOrId.toLowerCase()) ||
-              (handle && c.handle && c.handle.toLowerCase() === handle.toLowerCase())
+              (explicitRealHandle && c.handle && c.handle.toLowerCase() === explicitRealHandle.toLowerCase())
           ) || null;
 
-        if (!matchedChannel) {
-          const cleanTitle = titleOrId.replace(/^c-/, '');
-          const finalHandle = handle || `@${cleanTitle.replace(/\s+/g, '').toLowerCase()}`;
-          const finalId = channelId || `c-${cleanTitle.replace(/\s+/g, '-').toLowerCase()}`;
-
-          // Find if we have subscriber info from an existing video
-          const matchingVideo =
-            videos.find((v) => v.channelId === finalId || v.channelTitle.toLowerCase() === cleanTitle.toLowerCase()) ||
-            (activeVideo && (activeVideo.channelId === finalId || activeVideo.channelTitle.toLowerCase() === cleanTitle.toLowerCase()) ? activeVideo : null);
-          
+        if (matchedChannel) {
+          // Upgrade cached/initial channel entry when caller provides authentic UC... ID or real @handle
+          const upgradedId =
+            explicitUcId ||
+            (matchedChannel.id.startsWith('UC') && matchedChannel.id.length === 24
+              ? matchedChannel.id
+              : matchedChannel.id);
           matchedChannel = {
-            id: finalId,
+            ...matchedChannel,
+            id: upgradedId,
+            handle: explicitRealHandle || matchedChannel.handle || '',
+            avatar:
+              fallbackAvatar && !fallbackAvatar.includes('dicebear') && !fallbackAvatar.includes('picsum')
+                ? fallbackAvatar
+                : matchedChannel.avatar,
+          };
+        } else {
+          const cleanTitle = titleOrId.replace(/^c-/, '');
+          const finalId =
+            explicitUcId || channelId || `c-${cleanTitle.replace(/\s+/g, '-').toLowerCase()}`;
+
+          // Find if we have real UC ID, handle, or avatar from an existing video
+          const matchingVideo =
+            videos.find(
+              (v) =>
+                (explicitUcId && v.channelId === explicitUcId) ||
+                v.channelId === finalId ||
+                v.channelTitle.toLowerCase() === cleanTitle.toLowerCase()
+            ) ||
+            (activeVideo &&
+            ((explicitUcId && activeVideo.channelId === explicitUcId) ||
+              activeVideo.channelId === finalId ||
+              activeVideo.channelTitle.toLowerCase() === cleanTitle.toLowerCase())
+              ? activeVideo
+              : null);
+
+          const resolvedId =
+            explicitUcId ||
+            (matchingVideo?.channelId?.startsWith('UC') && matchingVideo.channelId.length === 24
+              ? matchingVideo.channelId
+              : finalId);
+          const resolvedHandle =
+            explicitRealHandle ||
+            (matchingVideo?.channelHandle?.startsWith('@') ? matchingVideo.channelHandle : '');
+
+          matchedChannel = {
+            id: resolvedId,
             title: cleanTitle,
             avatar:
               fallbackAvatar ||
               matchingVideo?.channelAvatar ||
               `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(cleanTitle)}&backgroundColor=e11d48,2563eb,d97706`,
             banner: '',
-            handle: finalHandle,
+            handle: resolvedHandle,
             subscribers: matchingVideo?.subscriberCount || '',
             verified: matchingVideo?.verified ?? true,
-            isSubscribed: subscribedChannelIds.includes(finalId),
+            isSubscribed: subscribedChannelIds.includes(resolvedId),
             videosCount: 0,
             description: '',
             joinedDate: 'Bergabung di YouTube',
@@ -1872,18 +1929,31 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
           isSubscribed: subscribedChannelIds.includes(matchedChannel.id),
         };
 
-        // Proactively fetch live YouTube channel details in background
-        const query = matchedChannel.handle || matchedChannel.title || matchedChannel.id;
-        fetch(`/api/youtube/channel?q=${encodeURIComponent(query)}`)
+        // Proactively fetch live YouTube channel details prioritizing exact UC... ID (never fabricated handle)
+        const chParams = new URLSearchParams();
+        if (matchedChannel.id.startsWith('UC') && matchedChannel.id.length === 24) {
+          chParams.set('channelId', matchedChannel.id);
+        }
+        if (matchedChannel.handle && matchedChannel.handle.startsWith('@')) {
+          chParams.set('handle', matchedChannel.handle);
+        }
+        if (matchedChannel.title && matchedChannel.title !== 'Channel') {
+          chParams.set('title', matchedChannel.title);
+        }
+
+        const requestedTarget = matchedChannel;
+        fetch(`/api/youtube/channel?${chParams.toString()}`)
           .then((res) => res.json())
           .then((data) => {
             if (data?.channel) {
               const liveChannel: Channel = {
-                ...matchedChannel,
+                ...requestedTarget,
                 ...data.channel,
-                isSubscribed: subscribedChannelIds.includes(matchedChannel!.id),
+                isSubscribed:
+                  subscribedChannelIds.includes(data.channel.id) ||
+                  subscribedChannelIds.includes(requestedTarget.id),
               };
-              updateChannelInState(liveChannel);
+              updateChannelInState(liveChannel, requestedTarget.id);
             }
           })
           .catch(() => {});

@@ -291,7 +291,7 @@ const VideoCardComponent: React.FC<VideoCardProps> = ({ video, priority = false 
           className="shrink-0 pt-0.5 cursor-pointer"
           onClick={(e) => {
             e.stopPropagation();
-            openChannel(video.channelTitle, video.channelAvatar);
+            openChannel(video.channelTitle, video.channelAvatar, video.channelId, video.channelHandle);
           }}
           title={`Go to ${video.channelTitle}'s channel`}
         >
@@ -321,7 +321,7 @@ const VideoCardComponent: React.FC<VideoCardProps> = ({ video, priority = false 
             className="mt-1 flex items-center gap-1 text-xs text-gray-600 dark:text-gray-400 cursor-pointer group/chan w-fit"
             onClick={(e) => {
               e.stopPropagation();
-              openChannel(video.channelTitle, video.channelAvatar);
+              openChannel(video.channelTitle, video.channelAvatar, video.channelId, video.channelHandle);
             }}
           >
             <span className="hover:text-gray-900 dark:hover:text-white group-hover/chan:underline transition-colors font-medium">

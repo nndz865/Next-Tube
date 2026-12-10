@@ -62,15 +62,21 @@ export const ChannelView: React.FC = () => {
   const [isLoadingLiveReplays, setIsLoadingLiveReplays] = useState<boolean>(false);
   const [bellState, setBellState] = useState<'all' | 'personalized' | 'none'>('all');
   const [isBellMenuOpen, setIsBellMenuOpen] = useState(false);
-  const [liveMeta, setLiveMeta] = useState<{
-    avatar?: string;
-    banner?: string;
-    subscribers?: string;
-    description?: string;
-    videosCount?: number;
-    viewsCount?: string;
-    joinedDate?: string;
-    handle?: string;
+  const [liveMetaState, setLiveMetaState] = useState<{
+    key: string;
+    data: {
+      id?: string;
+      title?: string;
+      avatar?: string;
+      banner?: string;
+      subscribers?: string;
+      description?: string;
+      videosCount?: number;
+      viewsCount?: string;
+      joinedDate?: string;
+      handle?: string;
+      verified?: boolean;
+    };
   } | null>(null);
 
   // If no active channel selected, fallback gracefully without dummy numbers/images
@@ -92,9 +98,18 @@ export const ChannelView: React.FC = () => {
     [activeChannel]
   );
 
+  // Stable primitive identity key so metadata updates never bleed across channels or cause re-fetch loops
+  const baseChannelId = baseChannel.id;
+  const baseChannelHandle = baseChannel.handle;
+  const baseChannelTitle = baseChannel.title;
+  const channelFetchKey = `${baseChannelId}|${baseChannelHandle}|${baseChannelTitle}`;
+  const liveMeta = liveMetaState?.key === channelFetchKey ? liveMetaState.data : null;
+
   const channel: Channel = useMemo(
     () => ({
       ...baseChannel,
+      id: liveMeta?.id || baseChannel.id,
+      title: liveMeta?.title || baseChannel.title,
       avatar: liveMeta?.avatar || baseChannel.avatar,
       banner: liveMeta?.banner || (baseChannel.banner && !baseChannel.banner.includes('photo-1618005182384') ? baseChannel.banner : ''),
       subscribers: liveMeta?.subscribers || (baseChannel.subscribers !== '120K+' && baseChannel.subscribers !== '100K+' ? baseChannel.subscribers : ''),
@@ -103,17 +118,14 @@ export const ChannelView: React.FC = () => {
       viewsCount: liveMeta?.viewsCount || baseChannel.viewsCount,
       joinedDate: liveMeta?.joinedDate || baseChannel.joinedDate,
       handle: liveMeta?.handle || baseChannel.handle,
+      verified: liveMeta?.verified !== undefined ? liveMeta.verified : baseChannel.verified,
     }),
     [baseChannel, liveMeta]
   );
 
-  const isSubscribed = subscribedChannelIds.includes(channel.id);
+  const isSubscribed =
+    subscribedChannelIds.includes(channel.id) || subscribedChannelIds.includes(baseChannel.id);
 
-  // Stable primitive identity key so metadata updates don't cause infinite re-fetch loops
-  const baseChannelId = baseChannel.id;
-  const baseChannelHandle = baseChannel.handle;
-  const baseChannelTitle = baseChannel.title;
-  const channelFetchKey = `${baseChannelId}|${baseChannelHandle}|${baseChannelTitle}`;
   const fetchedMetaKeyRef = useRef<string | null>(null);
   const videosRef = useRef(videos);
   const shortsRef = useRef(shorts);
@@ -122,37 +134,59 @@ export const ChannelView: React.FC = () => {
     shortsRef.current = shorts;
   }, [videos, shorts]);
 
-  // Fetch real YouTube channel metadata ONCE per channel (breaks infinite updateChannelInState loop)
+  // Fetch real YouTube channel metadata ONCE per channel (prioritizing exact UC... ID)
   useEffect(() => {
     if (fetchedMetaKeyRef.current === channelFetchKey) return;
-    const query = baseChannelHandle || baseChannelTitle || baseChannelId;
-    if (!query || query === 'Channel' || query === 'c-default') return;
+    if ((!baseChannelId || baseChannelId === 'c-default') && (!baseChannelTitle || baseChannelTitle === 'Channel')) return;
     fetchedMetaKeyRef.current = channelFetchKey;
 
     let isCancelled = false;
 
     const fetchLiveChannelInfo = async () => {
       try {
-        const res = await fetch(`/api/youtube/channel?q=${encodeURIComponent(query)}`);
+        const params = new URLSearchParams();
+        if (baseChannelId && baseChannelId.startsWith('UC') && baseChannelId.length === 24) {
+          params.set('channelId', baseChannelId);
+        }
+        if (baseChannelHandle && baseChannelHandle.startsWith('@')) {
+          params.set('handle', baseChannelHandle);
+        }
+        if (baseChannelTitle && baseChannelTitle !== 'Channel') {
+          params.set('title', baseChannelTitle);
+        }
+        if (!params.toString()) return;
+
+        const res = await fetch(`/api/youtube/channel?${params.toString()}`);
         if (res.ok) {
           const data = await res.json();
           if (data?.channel && !isCancelled) {
-            setLiveMeta({
-              avatar: data.channel.avatar,
-              banner: data.channel.banner,
-              subscribers: data.channel.subscribers,
-              description: data.channel.description,
-              videosCount: data.channel.videosCount,
-              viewsCount: data.channel.viewsCount,
-              joinedDate: data.channel.joinedDate,
-              handle: data.channel.handle,
+            setLiveMetaState({
+              key: channelFetchKey,
+              data: {
+                id: data.channel.id,
+                title: data.channel.title,
+                avatar: data.channel.avatar,
+                banner: data.channel.banner,
+                subscribers: data.channel.subscribers,
+                description: data.channel.description,
+                videosCount: data.channel.videosCount,
+                viewsCount: data.channel.viewsCount,
+                joinedDate: data.channel.joinedDate,
+                handle: data.channel.handle,
+                verified: data.channel.verified,
+              },
             });
 
-            updateChannelInState({
-              ...baseChannel,
-              ...data.channel,
-              isSubscribed: subscribedChannelIds.includes(data.channel.id || baseChannelId),
-            });
+            updateChannelInState(
+              {
+                ...baseChannel,
+                ...data.channel,
+                isSubscribed:
+                  subscribedChannelIds.includes(data.channel.id) ||
+                  subscribedChannelIds.includes(baseChannelId),
+              },
+              baseChannelId
+            );
           }
         }
       } catch {
