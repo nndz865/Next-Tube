@@ -13,7 +13,7 @@ export async function GET() {
     {
       status: 'ok',
       app: 'NextTube',
-      version: '2.7.0',
+      version: '2.8.0',
       uptimeSeconds: Math.floor((Date.now() - PROCESS_STARTED_AT) / 1000),
       timestamp: new Date().toISOString(),
     },

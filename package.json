@@ -30,6 +30,7 @@
     "start": "next start",
     "lint": "eslint .",
     "test": "node --import ./scripts/test-loader.mjs --test tests/nexttube-v26.test.ts",
+    "test:e2e": "npx --yes @playwright/test@1.51.1 test --config=playwright.config.mjs",
     "clean": "next clean"
   },
   "dependencies": {

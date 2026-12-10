@@ -3,6 +3,7 @@
 import React from 'react';
 import { Home, Flame, Tv, FolderHeart } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
+import { useLanguage } from '@/context/LanguageContext';
 import { PageView } from '@/types';
 import { ShortsIcon } from '@/components/Icons/ShortsIcon';
 
@@ -16,6 +17,7 @@ export const BottomNav: React.FC = () => {
     playbackPreferences,
     dismissMiniPlayer,
   } = useApp();
+  const { t } = useLanguage();
 
   const handleNavClick = (view: PageView) => {
     if (
@@ -34,7 +36,7 @@ export const BottomNav: React.FC = () => {
   const navItems = [
     {
       id: 'bottom-nav-home',
-      label: 'Home',
+      label: t('nav.home'),
       icon: Home,
       view: 'home' as PageView,
       isActive: currentView === 'home',
@@ -42,7 +44,7 @@ export const BottomNav: React.FC = () => {
     },
     {
       id: 'bottom-nav-shorts',
-      label: 'Shorts',
+      label: t('nav.shorts'),
       customIcon: ShortsIcon,
       view: 'shorts' as PageView,
       isActive: currentView === 'shorts',
@@ -50,7 +52,7 @@ export const BottomNav: React.FC = () => {
     },
     {
       id: 'bottom-nav-subscriptions',
-      label: 'Langganan',
+      label: t('nav.subscriptions'),
       icon: Tv,
       view: 'subscriptions' as PageView,
       isActive: currentView === 'subscriptions',
@@ -59,7 +61,7 @@ export const BottomNav: React.FC = () => {
     },
     {
       id: 'bottom-nav-trending',
-      label: 'Trending',
+      label: t('nav.trending'),
       icon: Flame,
       view: 'trending' as PageView,
       isActive: currentView === 'trending',
@@ -67,7 +69,7 @@ export const BottomNav: React.FC = () => {
     },
     {
       id: 'bottom-nav-library',
-      label: 'Library',
+      label: t('nav.library'),
       icon: FolderHeart,
       view: 'library' as PageView,
       isActive: currentView === 'library',

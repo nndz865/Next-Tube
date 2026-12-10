@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from 'next';
 import { Inter } from 'next/font/google';
 import './globals.css';
 import { AppProvider } from '@/context/AppContext';
+import { LanguageProvider } from '@/context/LanguageContext';
 import { ToastProvider } from '@/components/common/Toast';
 import { PWARegister } from '@/components/PWA/PWARegister';
 
@@ -26,8 +27,22 @@ export const viewport: Viewport = {
 export const metadata: Metadata = {
   title: 'NextTube - Modern Video Streaming Client',
   description:
-    'NextTube is a fast, local-first video streaming client with SponsorBlock, DeArrow, Shorts, Watch Later, Playlists, and installable PWA support.',
+    'NextTube is a fast, local-first video streaming client with SponsorBlock, DeArrow, Shorts, Interactive Transcripts, E2EE Device Sync, and installable PWA support.',
   manifest: '/manifest.json',
+  robots: { index: true, follow: true },
+  openGraph: {
+    type: 'website',
+    title: 'NextTube - Modern Video Streaming Client',
+    description:
+      'Privacy-first YouTube client with SponsorBlock, DeArrow, Shorts, Interactive Transcripts, and zero-account E2EE Device Sync.',
+    siteName: 'NextTube',
+  },
+  twitter: {
+    card: 'summary',
+    title: 'NextTube - Modern Video Streaming Client',
+    description:
+      'Fast, local-first YouTube streaming client with SponsorBlock, DeArrow, Shorts, and PWA support.',
+  },
   icons: {
     icon: [
       { url: '/icon.svg', type: 'image/svg+xml' },
@@ -105,12 +120,20 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
       </head>
       <body className="bg-(--bg-main) text-(--text-primary) antialiased min-h-screen font-sans selection:bg-(--accent) selection:text-white">
-        <ToastProvider>
-          <AppProvider>
-            {children}
-            <PWARegister />
-          </AppProvider>
-        </ToastProvider>
+        <a
+          href="#main-content"
+          className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[100] focus:px-4 focus:py-2 focus:rounded-xl focus:bg-black focus:text-white focus:text-xs focus:font-bold focus:shadow-lg"
+        >
+          Skip to main content
+        </a>
+        <LanguageProvider>
+          <ToastProvider>
+            <AppProvider>
+              {children}
+              <PWARegister />
+            </AppProvider>
+          </ToastProvider>
+        </LanguageProvider>
       </body>
     </html>
   );

@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { Video } from '@/types';
 import { useDeArrow } from '@/hooks/useDeArrow';
+import { useMediaSession } from '@/hooks/useMediaSession';
 
 type CornerPosition = 'bottom-right' | 'bottom-left' | 'top-right';
 
@@ -237,8 +238,28 @@ export const FloatingMiniPlayer: React.FC = () => {
     updateWatchProgress,
   ]);
 
+  const isMiniActive = Boolean(activeVideo && currentView !== 'watch' && !isMiniPlayerDismissed);
+
+  useMediaSession({
+    enabled: isMiniActive,
+    title: displayTitle || activeVideo?.title,
+    artist: activeVideo?.channelTitle,
+    youtubeId: activeVideo?.youtubeId,
+    artworkUrl: activeVideo?.thumbnailUrl,
+    isPlaying: isPlayerPlaying,
+    duration: playerDuration,
+    position: playerCurrentTime,
+    playbackRate: playbackPreferences.defaultPlaybackRate,
+    onPlay: handleTogglePlay,
+    onPause: handleTogglePlay,
+    onSeekBackward: () => handleSeekDelta(-10),
+    onSeekForward: () => handleSeekDelta(10),
+    onNextTrack: queueVideoIds.length > 0 ? () => consumeNextInQueue() : undefined,
+    onStop: dismissMiniPlayer,
+  });
+
   // If on watch page, no active video, or dismissed, don't show floating player
-  if (!activeVideo || currentView === 'watch' || isMiniPlayerDismissed) {
+  if (!isMiniActive || !activeVideo) {
     return null;
   }
 
