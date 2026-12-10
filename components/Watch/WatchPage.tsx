@@ -648,8 +648,8 @@ export const WatchPage: React.FC = () => {
     duration: playerDuration,
     position: playerCurrentTime,
     playbackRate: playbackPreferences.defaultPlaybackRate,
-    onPlay: () => dispatchPlayerCommand('toggle-play'),
-    onPause: () => dispatchPlayerCommand('toggle-play'),
+    onPlay: () => dispatchPlayerCommand('play'),
+    onPause: () => dispatchPlayerCommand('pause'),
     onSeekBackward: () => dispatchPlayerCommand('seek-delta', -10),
     onSeekForward: () => dispatchPlayerCommand('seek-delta', 10),
     onNextTrack: queueVideoIds.length > 0 ? () => consumeNextInQueue() : undefined,
@@ -1101,6 +1101,7 @@ export const WatchPage: React.FC = () => {
 
           {/* Interactive YouTube Transcript & Search-in-Video */}
           <TranscriptPanel
+            key={activeVideo.youtubeId}
             youtubeId={activeVideo.youtubeId}
             currentTime={playerCurrentTime}
             onSeekTo={(secs) => {

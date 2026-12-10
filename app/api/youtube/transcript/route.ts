@@ -18,6 +18,11 @@ interface RawCaptionTrack {
   };
 }
 
+interface CaptionFetchResult {
+  tracks: RawCaptionTrack[];
+  userAgent: string;
+}
+
 interface TranscriptApiPayload {
   videoId: string;
   languageCode: string;
@@ -40,20 +45,31 @@ function extractTrackName(track: RawCaptionTrack): string {
   return track.languageCode || 'Unknown';
 }
 
-async function fetchCaptionTracks(videoId: string): Promise<RawCaptionTrack[]> {
-  // Tier 1: InnerTube ANDROID client (most reliable captionTracks without PO-token blocks)
-  const clients = [
+async function fetchCaptionTracks(videoId: string): Promise<CaptionFetchResult> {
+  // Try resilient mobile InnerTube clients first (IOS + ANDROID + ANDROID_VR)
+  const clients: Array<{
+    clientName: string;
+    clientVersion: string;
+    extra: Record<string, unknown>;
+    userAgent: string;
+  }> = [
+    {
+      clientName: 'IOS',
+      clientVersion: '20.10.4',
+      extra: { deviceMake: 'Apple', deviceModel: 'iPhone16,2' },
+      userAgent: 'com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X)',
+    },
     {
       clientName: 'ANDROID',
       clientVersion: '20.10.38',
-      androidSdkVersion: 30,
+      extra: { androidSdkVersion: 30 },
       userAgent: 'com.google.android.youtube/20.10.38 (Linux; U; Android 11) gzip',
     },
     {
-      clientName: 'WEB',
-      clientVersion: '2.20250401.01.00',
-      userAgent:
-        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+      clientName: 'ANDROID_VR',
+      clientVersion: '1.60.19',
+      extra: { deviceMake: 'Oculus', deviceModel: 'Quest 3', osName: 'Android', osVersion: '12L' },
+      userAgent: 'com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; Quest 3) gzip',
     },
   ];
 
@@ -73,7 +89,7 @@ async function fetchCaptionTracks(videoId: string): Promise<RawCaptionTrack[]> {
             client: {
               clientName: client.clientName,
               clientVersion: client.clientVersion,
-              ...(client.androidSdkVersion ? { androidSdkVersion: client.androidSdkVersion } : {}),
+              ...client.extra,
               hl: 'en',
               gl: 'US',
             },
@@ -87,7 +103,7 @@ async function fetchCaptionTracks(videoId: string): Promise<RawCaptionTrack[]> {
         const data = await res.json();
         const tracks = data?.captions?.playerCaptionsTracklistRenderer?.captionTracks;
         if (Array.isArray(tracks) && tracks.length > 0) {
-          return tracks as RawCaptionTrack[];
+          return { tracks: tracks as RawCaptionTrack[], userAgent: client.userAgent };
         }
       }
     } catch {
@@ -97,14 +113,16 @@ async function fetchCaptionTracks(videoId: string): Promise<RawCaptionTrack[]> {
     }
   }
 
-  return [];
+  return { tracks: [], userAgent: '' };
 }
 
 function selectPreferredTrack(
   tracks: RawCaptionTrack[],
   requestedLang?: string | null
 ): RawCaptionTrack | null {
-  const validTracks = tracks.filter((t) => typeof t.baseUrl === 'string' && t.baseUrl.startsWith('https://'));
+  const validTracks = tracks.filter(
+    (t) => typeof t.baseUrl === 'string' && t.baseUrl.startsWith('https://')
+  );
   if (validTracks.length === 0) return null;
 
   if (requestedLang) {
@@ -129,8 +147,10 @@ function selectPreferredTrack(
   return validTracks[0];
 }
 
-async function fetchAndParseTrackCues(baseUrl: string): Promise<TranscriptCue[]> {
-  // Ensure URL targets YouTube timedtext strictly
+async function fetchAndParseTrackCues(
+  baseUrl: string,
+  userAgent: string
+): Promise<TranscriptCue[]> {
   let parsedUrl: URL;
   try {
     parsedUrl = new URL(baseUrl);
@@ -141,6 +161,13 @@ async function fetchAndParseTrackCues(baseUrl: string): Promise<TranscriptCue[]>
     return [];
   }
 
+  const headers: Record<string, string> = {
+    'User-Agent':
+      userAgent ||
+      'com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X)',
+    'Accept-Language': 'id,en-US;q=0.9,en;q=0.8',
+  };
+
   // Attempt JSON3 first for cleanest timing/escaping
   const jsonUrl = new URL(parsedUrl.toString());
   jsonUrl.searchParams.set('fmt', 'json3');
@@ -148,13 +175,7 @@ async function fetchAndParseTrackCues(baseUrl: string): Promise<TranscriptCue[]>
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 8000);
   try {
-    const res = await fetch(jsonUrl.toString(), {
-      headers: {
-        'User-Agent':
-          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-      },
-      signal: controller.signal,
-    });
+    const res = await fetch(jsonUrl.toString(), { headers, signal: controller.signal });
     if (res.ok) {
       const text = await res.text();
       if (text.trim().startsWith('{')) {
@@ -173,7 +194,7 @@ async function fetchAndParseTrackCues(baseUrl: string): Promise<TranscriptCue[]>
   const xmlController = new AbortController();
   const xmlTimer = setTimeout(() => xmlController.abort(), 8000);
   try {
-    const res = await fetch(parsedUrl.toString(), { signal: xmlController.signal });
+    const res = await fetch(parsedUrl.toString(), { headers, signal: xmlController.signal });
     if (res.ok) {
       const xml = await res.text();
       return parseTimedTextXml(xml);
@@ -217,8 +238,9 @@ export async function GET(req: NextRequest) {
     });
   }
 
-  const rawTracks = await fetchCaptionTracks(videoId);
+  const { tracks: rawTracks, userAgent } = await fetchCaptionTracks(videoId);
   if (rawTracks.length === 0) {
+    // Never CDN-cache empty responses so transient upstream blocks recover immediately
     return NextResponse.json(
       {
         videoId,
@@ -231,7 +253,7 @@ export async function GET(req: NextRequest) {
       {
         headers: {
           ...rate.headers,
-          'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=600',
+          'Cache-Control': 'no-store',
         },
       }
     );
@@ -251,7 +273,7 @@ export async function GET(req: NextRequest) {
   }
 
   const chosen = selectPreferredTrack(rawTracks, safeLang || undefined);
-  const cues = chosen?.baseUrl ? await fetchAndParseTrackCues(chosen.baseUrl) : [];
+  const cues = chosen?.baseUrl ? await fetchAndParseTrackCues(chosen.baseUrl, userAgent) : [];
 
   const payload: TranscriptApiPayload = {
     videoId,
@@ -269,7 +291,8 @@ export async function GET(req: NextRequest) {
   return NextResponse.json(payload, {
     headers: {
       ...rate.headers,
-      'Cache-Control': 'public, s-maxage=600, stale-while-revalidate=1200',
+      'Cache-Control':
+        cues.length > 0 ? 'public, s-maxage=600, stale-while-revalidate=1200' : 'no-store',
     },
   });
 }

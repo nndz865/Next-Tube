@@ -188,10 +188,6 @@ export async function GET(req: NextRequest) {
             channelId: finalChannelId,
           }) || undefined;
 
-        if (likes === 0) {
-          likes = Math.round(numericViews * 0.045) || 1200;
-        }
-
         const thumbnail =
           videoDetails.thumbnail?.thumbnails?.[videoDetails.thumbnail.thumbnails.length - 1]?.url ||
           `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
@@ -207,18 +203,18 @@ export async function GET(req: NextRequest) {
               channelId: finalChannelId,
               channelHandle,
               channelUrl,
-              channelAvatar: channelAvatar || `https://picsum.photos/seed/${encodeURIComponent(channelTitle)}/100/100`,
+              channelAvatar: channelAvatar || '',
               subscriberCount: subscriberCount || '',
-              verified: true,
+              verified: false,
               thumbnailUrl: thumbnail,
               views: numericViews,
               likes,
-              dislikes: Math.round(likes * 0.01) || 10,
+              dislikes: 0,
               uploadedAt,
               duration: durationFormatted,
               category: 'YouTube',
               tags: Array.isArray(videoDetails.keywords) ? videoDetails.keywords : [channelTitle, 'YouTube'],
-              commentsCount: commentsCount || Math.round(numericViews * 0.003) || 50,
+              commentsCount,
             },
             source: 'watch-page-scrape',
           },
@@ -261,14 +257,14 @@ export async function GET(req: NextRequest) {
             subscriberCount: v.channel?.subscribers ? v.channel.subscribers.replace(/subscribers?/i, '').trim() : '',
             verified: Boolean(v.channel?.verified),
             thumbnailUrl: v.thumbnail?.url || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
-            views: typeof v.views === 'number' ? v.views : 150000,
-            likes: typeof v.likes === 'number' ? v.likes : Math.round((v.views || 100000) * 0.045),
-            dislikes: 10,
-            uploadedAt: v.uploadedAt || 'Recently',
-            duration: v.durationFormatted || '10:00',
+            views: typeof v.views === 'number' ? v.views : 0,
+            likes: typeof v.likes === 'number' ? v.likes : 0,
+            dislikes: 0,
+            uploadedAt: v.uploadedAt || '',
+            duration: v.durationFormatted || '',
             category: 'YouTube',
             tags: Array.isArray(v.tags) ? v.tags : [v.channel?.name || 'YouTube'],
-            commentsCount: Math.round((v.views || 100000) * 0.003) || 100,
+            commentsCount: 0,
           },
           source: 'youtube-sr',
         },

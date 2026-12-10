@@ -1078,9 +1078,23 @@ test('E2EE Device Sync compresses, encrypts, decrypts, and generates valid ISO Q
     assert.equal(qr.modules[1][1], false);
     // Verify dark module at [size - 8][8]
     assert.equal(qr.modules[qr.size - 8][8], true);
+    assert.ok(qr.mask >= 0 && qr.mask <= 7);
 
     const svg = buildQrSvgPath(qr, 4);
     assert.equal(svg.viewBoxSize, qr.size + 8);
     assert.ok(svg.pathData.startsWith('M'));
+  }
+
+  // Regression: verify Version >= 7 QR alignment patterns on row 6 and col 6 are NOT skipped by timing patterns
+  const qrV7 = generateQrMatrix('A'.repeat(140));
+  assert.ok(qrV7 !== null && qrV7.version === 7);
+  if (qrV7) {
+    // Version 7 alignment centers include (6, 22) and (22, 6) — center must be dark, 1-ring light, 2-ring dark
+    assert.equal(qrV7.modules[6][22], true);
+    assert.equal(qrV7.modules[5][22], false);
+    assert.equal(qrV7.modules[4][22], true);
+    assert.equal(qrV7.modules[22][6], true);
+    assert.equal(qrV7.modules[22][5], false);
+    assert.equal(qrV7.modules[22][4], true);
   }
 });
