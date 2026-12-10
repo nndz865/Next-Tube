@@ -1734,7 +1734,7 @@ export interface ChannelPlaylistsPageResult {
   continuation: string | null;
 }
 
-const CHANNEL_PLAYLISTS_TAB_PARAM = 'EgZwbGF5bGlzdHPyBgQKAkIA';
+const CHANNEL_PLAYLISTS_TAB_PARAM = 'EglwbGF5bGlzdHPyBgoKCEIGCgIQaCIA';
 
 /**
  * Pure parser for YouTube channel `/playlists` tab InnerTube `/browse` payload.
@@ -1770,12 +1770,16 @@ export function parseInnerTubeChannelPlaylistsPayload(data: any): {
       return;
     }
 
-    // 1. Modern lockupViewModel (playlist)
+    // 1. Modern lockupViewModel (playlist, show, course, podcast collection)
     if (
       node.lockupViewModel &&
       (node.lockupViewModel.contentType === 'LOCKUP_CONTENT_TYPE_PLAYLIST' ||
-        node.lockupViewModel.rendererContext?.commandContext?.onTap?.innertubeCommand?.watchEndpoint
-          ?.playlistId)
+        node.lockupViewModel.contentType === 'LOCKUP_CONTENT_TYPE_PODCAST' ||
+        Boolean(node.lockupViewModel.contentImage?.collectionThumbnailViewModel) ||
+        Boolean(
+          node.lockupViewModel.rendererContext?.commandContext?.onTap?.innertubeCommand
+            ?.watchEndpoint?.playlistId
+        ))
     ) {
       const l = node.lockupViewModel;
       const watchEp =
