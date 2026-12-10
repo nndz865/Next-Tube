@@ -23,11 +23,12 @@ import {
   MessageSquare,
   ListVideo,
   Loader2,
+  Check,
 } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
 import { Video, Channel } from '@/types';
 import { VideoCard } from '@/components/Feed/VideoCard';
-import { useDeArrow } from '@/hooks/useDeArrow';
+import { parseDurationToSeconds } from '@/lib/library';
 
 export const ChannelView: React.FC = () => {
   const {
@@ -54,12 +55,25 @@ export const ChannelView: React.FC = () => {
   const deferredChannelSearch = useDeferredValue(channelSearch);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [isAboutModalOpen, setIsAboutModalOpen] = useState(false);
-  const [channelVideos, setChannelVideos] = useState<Video[]>([]);
-  const [channelVideosContinuation, setChannelVideosContinuation] = useState<string | null>(null);
-  const [isLoadingChannelVideos, setIsLoadingChannelVideos] = useState(false);
-  const [isLoadingMoreVideos, setIsLoadingMoreVideos] = useState(false);
-  const [channelLiveReplays, setChannelLiveReplays] = useState<Video[]>([]);
-  const [isLoadingLiveReplays, setIsLoadingLiveReplays] = useState<boolean>(false);
+  const [shareCopied, setShareCopied] = useState(false);
+  const [videosState, setVideosState] = useState<{
+    key: string;
+    videos: Video[];
+    continuation: string | null;
+    loadingMore: boolean;
+  }>({
+    key: '',
+    videos: [],
+    continuation: null,
+    loadingMore: false,
+  });
+  const [liveReplaysState, setLiveReplaysState] = useState<{
+    key: string;
+    videos: Video[];
+  }>({
+    key: '',
+    videos: [],
+  });
   const [bellState, setBellState] = useState<'all' | 'personalized' | 'none'>('all');
   const [isBellMenuOpen, setIsBellMenuOpen] = useState(false);
   const [liveMetaState, setLiveMetaState] = useState<{
@@ -206,11 +220,9 @@ export const ChannelView: React.FC = () => {
   // Fetch authentic videos directly from this YouTube channel's /videos tab (with continuation pagination)
   useEffect(() => {
     let isCancelled = false;
+    const requestKey = channelFetchKey;
 
     const loadChannelContent = async () => {
-      setIsLoadingChannelVideos(true);
-      setChannelVideosContinuation(null);
-
       try {
         const params = new URLSearchParams({ tab: 'videos' });
         if (baseChannelId && baseChannelId.startsWith('UC') && baseChannelId.length === 24) {
@@ -230,17 +242,17 @@ export const ChannelView: React.FC = () => {
         if (res.ok) {
           const data = await res.json();
           if (Array.isArray(data.videos) && data.videos.length > 0 && !isCancelled) {
-            setChannelVideos(data.videos);
-            setChannelVideosContinuation(data.continuation || null);
+            setVideosState({
+              key: requestKey,
+              videos: data.videos,
+              continuation: data.continuation || null,
+              loadingMore: false,
+            });
             return;
           }
         }
       } catch (e) {
         console.warn('Authentic channel videos fetch note:', e);
-      } finally {
-        if (!isCancelled) {
-          setIsLoadingChannelVideos(false);
-        }
       }
 
       // Graceful local fallback only if remote YouTube browse is unreachable
@@ -250,7 +262,12 @@ export const ChannelView: React.FC = () => {
             (v.channelTitle && v.channelTitle.toLowerCase() === baseChannelTitle.toLowerCase()) ||
             (v.channelId && v.channelId === baseChannelId)
         );
-        setChannelVideos(localMatches);
+        setVideosState({
+          key: requestKey,
+          videos: localMatches,
+          continuation: null,
+          loadingMore: false,
+        });
       }
     };
 
@@ -262,13 +279,32 @@ export const ChannelView: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [channelFetchKey]);
 
+  const isLoadingChannelVideos = videosState.key !== channelFetchKey;
+  const channelVideos = useMemo(
+    () => (videosState.key === channelFetchKey ? videosState.videos : []),
+    [videosState, channelFetchKey]
+  );
+  const channelVideosContinuation =
+    videosState.key === channelFetchKey ? videosState.continuation : null;
+  const isLoadingMoreVideos =
+    videosState.key === channelFetchKey && videosState.loadingMore;
+
   const handleLoadMoreChannelVideos = async () => {
-    if (!channelVideosContinuation || isLoadingMoreVideos) return;
-    setIsLoadingMoreVideos(true);
+    const requestKey = channelFetchKey;
+    if (
+      videosState.key !== requestKey ||
+      !videosState.continuation ||
+      videosState.loadingMore
+    ) {
+      return;
+    }
+    setVideosState((prev) =>
+      prev.key === requestKey ? { ...prev, loadingMore: true } : prev
+    );
     try {
       const params = new URLSearchParams({
         tab: 'videos',
-        continuation: channelVideosContinuation,
+        continuation: videosState.continuation,
       });
       if (channel.id && channel.id.startsWith('UC') && channel.id.length === 24) {
         params.set('channelId', channel.id);
@@ -281,25 +317,32 @@ export const ChannelView: React.FC = () => {
       if (res.ok) {
         const data = await res.json();
         if (Array.isArray(data.videos)) {
-          setChannelVideos((prev) => {
-            const seen = new Set(prev.map((v) => v.youtubeId));
-            const merged = [...prev];
+          setVideosState((prev) => {
+            if (prev.key !== requestKey) return prev;
+            const seen = new Set(prev.videos.map((v) => v.youtubeId));
+            const merged = [...prev.videos];
             for (const v of data.videos as Video[]) {
               if (!seen.has(v.youtubeId)) {
                 seen.add(v.youtubeId);
                 merged.push(v);
               }
             }
-            return merged;
+            return {
+              ...prev,
+              videos: merged,
+              continuation: data.continuation || null,
+              loadingMore: false,
+            };
           });
-          setChannelVideosContinuation(data.continuation || null);
+          return;
         }
       }
     } catch {
       // ignore transient network error
-    } finally {
-      setIsLoadingMoreVideos(false);
     }
+    setVideosState((prev) =>
+      prev.key === requestKey ? { ...prev, loadingMore: false } : prev
+    );
   };
 
   // Dedicated Channel Shorts state (keyed by channelFetchKey so it never gets stuck in loading state)
@@ -527,39 +570,38 @@ export const ChannelView: React.FC = () => {
   const isLoadingPlaylists = activeTab === 'playlists' && playlistsState.key !== channelFetchKey;
   const channelPlaylists = playlistsState.key === channelFetchKey ? playlistsState.items : [];
 
-  // Fetch Live Streams and Live Replays for this specific channel
+  // Fetch Live Streams and Live Replays for this specific channel (keyed by channelFetchKey)
   useEffect(() => {
     let isCancelled = false;
+    const requestKey = channelFetchKey;
+    const queryTitle = baseChannelTitle && baseChannelTitle !== 'Channel' ? baseChannelTitle : '';
 
     const loadLiveReplays = async () => {
-      setIsLoadingLiveReplays(true);
+      if (!queryTitle) {
+        if (!isCancelled) {
+          setLiveReplaysState({ key: requestKey, videos: [] });
+        }
+        return;
+      }
+
       try {
-        const res = await fetch(`/api/youtube/live?channel=${encodeURIComponent(channel.title)}&limit=16`);
+        const res = await fetch(`/api/youtube/live?channel=${encodeURIComponent(queryTitle)}&limit=16`);
         if (res.ok) {
           const data = await res.json();
-          if (Array.isArray(data.results) && data.results.length > 0 && !isCancelled) {
-            setChannelLiveReplays(data.results);
+          if (!isCancelled) {
+            setLiveReplaysState({
+              key: requestKey,
+              videos: Array.isArray(data.results) ? data.results : [],
+            });
             return;
           }
         }
       } catch (err) {
         console.warn('Channel live replays fetch error:', err);
-      } finally {
-        if (!isCancelled) {
-          setIsLoadingLiveReplays(false);
-        }
       }
 
-      // Fallback: If no dedicated live endpoint results, synthesize or select suitable videos as live replays
       if (!isCancelled) {
-        const fallbackReplays = channelVideos.slice(0, 6).map((v, i) => ({
-          ...v,
-          category: 'Live Replay',
-          uploadedAt: i === 0 ? 'Disiarkan 2 hari lalu' : i === 1 ? 'Disiarkan 5 hari lalu' : 'Disiarkan 1 minggu lalu',
-          tags: [...(v.tags || []), 'Replay', 'Live Stream'],
-          duration: v.duration && v.duration.includes(':') && v.duration.split(':').length > 2 ? v.duration : '1:42:15',
-        }));
-        setChannelLiveReplays(fallbackReplays);
+        setLiveReplaysState({ key: requestKey, videos: [] });
       }
     };
 
@@ -568,7 +610,13 @@ export const ChannelView: React.FC = () => {
     return () => {
       isCancelled = true;
     };
-  }, [channel.title, channelVideos]);
+  }, [channelFetchKey, baseChannelTitle]);
+
+  const isLoadingLiveReplays = liveReplaysState.key !== channelFetchKey;
+  const channelLiveReplays = useMemo(
+    () => (liveReplaysState.key === channelFetchKey ? liveReplaysState.videos : []),
+    [liveReplaysState, channelFetchKey]
+  );
 
   // Filter and sort Live Replays
   const sortedLiveReplays = useMemo(() => {
@@ -592,7 +640,7 @@ export const ChannelView: React.FC = () => {
     if (liveSort === 'popular') {
       list.sort((a, b) => b.views - a.views);
     } else if (liveSort === 'longest') {
-      list.sort((a, b) => b.duration.localeCompare(a.duration));
+      list.sort((a, b) => parseDurationToSeconds(b.duration) - parseDurationToSeconds(a.duration));
     }
     return list;
   }, [channelLiveReplays, liveSort, liveFilterCategory, deferredChannelSearch]);
@@ -647,6 +695,7 @@ export const ChannelView: React.FC = () => {
             className="w-full h-full object-cover transition-opacity duration-300"
             referrerPolicy="no-referrer"
             onError={(e) => {
+              e.currentTarget.onerror = null;
               e.currentTarget.style.display = 'none';
             }}
           />
@@ -668,6 +717,7 @@ export const ChannelView: React.FC = () => {
               className="w-24 h-24 sm:w-32 sm:h-32 md:w-36 md:h-36 object-cover rounded-full bg-gray-900 shadow-md"
               referrerPolicy="no-referrer"
               onError={(e) => {
+                e.currentTarget.onerror = null;
                 e.currentTarget.style.display = 'none';
                 const parent = e.currentTarget.parentElement;
                 if (parent && !parent.querySelector('.channel-header-fallback')) {
@@ -696,10 +746,14 @@ export const ChannelView: React.FC = () => {
 
             {/* Handle & Stats Line */}
             <div className="flex items-center gap-2 text-xs sm:text-sm text-gray-600 dark:text-gray-400 mt-1 flex-wrap font-medium">
-              <span className="font-semibold text-gray-900 dark:text-gray-200">
-                {channel.handle || (channel.title ? `@${channel.title.replace(/\s+/g, '').toLowerCase()}` : '')}
-              </span>
-              <span>&bull;</span>
+              {channel.handle && (
+                <>
+                  <span className="font-semibold text-gray-900 dark:text-gray-200">
+                    {channel.handle}
+                  </span>
+                  <span>&bull;</span>
+                </>
+              )}
               {channel.subscribers ? (
                 <span>
                   {channel.subscribers.toLowerCase().includes('sub') || channel.subscribers.toLowerCase().includes('pelanggan')
@@ -743,7 +797,7 @@ export const ChannelView: React.FC = () => {
                 <div className="relative flex items-center bg-gray-100 dark:bg-[#272727] rounded-full border border-gray-300 dark:border-[#383838]">
                   <button
                     id="channel-page-subscribe-btn"
-                    onClick={() => toggleSubscribe(channel.id)}
+                    onClick={() => toggleSubscribe(channel.id, baseChannel.id)}
                     className="px-4 py-2 text-sm font-semibold text-gray-800 dark:text-gray-200 hover:bg-gray-200 dark:hover:bg-[#333] rounded-l-full transition-colors"
                   >
                     Subscribed
@@ -804,7 +858,7 @@ export const ChannelView: React.FC = () => {
               ) : (
                 <button
                   id="channel-page-subscribe-btn"
-                  onClick={() => toggleSubscribe(channel.id)}
+                  onClick={() => toggleSubscribe(channel.id, baseChannel.id)}
                   className="px-5 py-2 rounded-full text-sm font-semibold bg-black text-white dark:bg-white dark:text-black hover:opacity-90 active:scale-95 transition-all shadow-xs"
                 >
                   Subscribe
@@ -814,22 +868,41 @@ export const ChannelView: React.FC = () => {
               {/* Share Channel Button */}
               <button
                 id="channel-page-share-btn"
-                onClick={() => {
+                onClick={async () => {
+                  const shareUrl = window.location.href;
                   if (navigator.share) {
-                    navigator.share({
-                      title: channel.title,
-                      text: `Check out ${channel.title} on NextTube!`,
-                      url: window.location.href,
-                    }).catch(() => {});
-                  } else {
-                    navigator.clipboard.writeText(window.location.href);
-                    alert(`Copied link to ${channel.title}!`);
+                    try {
+                      await navigator.share({
+                        title: channel.title,
+                        text: `Check out ${channel.title} on NextTube!`,
+                        url: shareUrl,
+                      });
+                      return;
+                    } catch {
+                      // Fall through to clipboard copy if user dismissed or Web Share failed
+                    }
+                  }
+                  try {
+                    await navigator.clipboard.writeText(shareUrl);
+                    setShareCopied(true);
+                    setTimeout(() => setShareCopied(false), 2500);
+                  } catch {
+                    // Clipboard API unavailable in insecure context
                   }
                 }}
-                className="px-4 py-2 rounded-full border border-gray-300 dark:border-[#383838] hover:bg-gray-100 dark:hover:bg-[#272727] text-gray-800 dark:text-gray-200 text-sm font-semibold transition-colors flex items-center gap-2"
+                className="px-4 py-2 rounded-full border border-gray-300 dark:border-[#383838] hover:bg-gray-100 dark:hover:bg-[#272727] text-gray-800 dark:text-gray-200 text-sm font-semibold transition-colors flex items-center gap-2 cursor-pointer"
               >
-                <Share2 className="w-4 h-4" />
-                <span>Share</span>
+                {shareCopied ? (
+                  <>
+                    <Check className="w-4 h-4 text-emerald-500" />
+                    <span>Link disalin</span>
+                  </>
+                ) : (
+                  <>
+                    <Share2 className="w-4 h-4" />
+                    <span>Share</span>
+                  </>
+                )}
               </button>
             </div>
           </div>
@@ -1157,6 +1230,7 @@ export const ChannelView: React.FC = () => {
                             className="w-full h-full object-cover"
                             referrerPolicy="no-referrer"
                             onError={(e) => {
+                              e.currentTarget.onerror = null;
                               e.currentTarget.src = `https://i.ytimg.com/vi/${short.youtubeId}/hqdefault.jpg`;
                             }}
                           />
@@ -1432,7 +1506,7 @@ export const ChannelView: React.FC = () => {
                 <div>
                   <h3 className="text-base font-bold text-gray-900 dark:text-white mb-2">Description</h3>
                   <p className="text-sm text-gray-700 dark:text-gray-300 leading-relaxed whitespace-pre-line">
-                    {channel.description || 'Welcome to the official NextTube channel. Discover high-definition videos, insightful tutorials, and real-time live content.'}
+                    {channel.description || 'Belum ada deskripsi publik untuk channel ini.'}
                   </p>
                 </div>
 
@@ -1463,21 +1537,31 @@ export const ChannelView: React.FC = () => {
                   Stats
                 </h3>
                 <div className="space-y-3 text-xs sm:text-sm text-gray-700 dark:text-gray-300">
-                  <div className="flex justify-between py-1 border-b border-gray-200 dark:border-[#272727]">
-                    <span className="text-gray-500">Joined</span>
-                    <span className="font-medium">{channel.joinedDate || 'Jan 15, 2021'}</span>
-                  </div>
-                  <div className="flex justify-between py-1 border-b border-gray-200 dark:border-[#272727]">
-                    <span className="text-gray-500">Total Views</span>
-                    <span className="font-medium">{channel.viewsCount || '18.4M views'}</span>
-                  </div>
+                  {channel.joinedDate && (
+                    <div className="flex justify-between py-1 border-b border-gray-200 dark:border-[#272727]">
+                      <span className="text-gray-500">Joined</span>
+                      <span className="font-medium">{channel.joinedDate}</span>
+                    </div>
+                  )}
+                  {channel.viewsCount && (
+                    <div className="flex justify-between py-1 border-b border-gray-200 dark:border-[#272727]">
+                      <span className="text-gray-500">Total Views</span>
+                      <span className="font-medium">{channel.viewsCount}</span>
+                    </div>
+                  )}
                   <div className="flex justify-between py-1 border-b border-gray-200 dark:border-[#272727]">
                     <span className="text-gray-500">Subscribers</span>
-                    <span className="font-medium">{channel.subscribers}</span>
+                    <span className="font-medium">{channel.subscribers || '—'}</span>
                   </div>
                   <div className="flex justify-between py-1">
-                    <span className="text-gray-500">Location</span>
-                    <span className="font-medium">Indonesia / Global</span>
+                    <span className="text-gray-500">Videos</span>
+                    <span className="font-medium">
+                      {channel.videosCount > 0
+                        ? channel.videosCount
+                        : channelVideos.length > 0
+                        ? channelVideos.length
+                        : '—'}
+                    </span>
                   </div>
                 </div>
               </div>
@@ -1501,16 +1585,35 @@ export const ChannelView: React.FC = () => {
             </div>
 
             <div className="mt-4 space-y-4 text-sm text-gray-700 dark:text-gray-300 leading-relaxed">
-              <p>{channel.description || 'Official NextTube Creator channel.'}</p>
+              <p>{channel.description || 'Belum ada deskripsi publik untuk channel ini.'}</p>
 
               <div className="pt-4 border-t border-gray-200 dark:border-[#2f2f2f] space-y-2">
                 <h4 className="font-bold text-gray-900 dark:text-white text-xs uppercase tracking-wider">Channel details</h4>
                 <p className="text-xs text-gray-500">
-                  <span className="font-semibold text-gray-700 dark:text-gray-300">{channel.subscribers}</span> subscribers &bull;{' '}
-                  <span className="font-semibold text-gray-700 dark:text-gray-300">{channel.videosCount || 100}</span> videos &bull;{' '}
-                  <span className="font-semibold text-gray-700 dark:text-gray-300">{channel.viewsCount || '15M'}</span> views
+                  {channel.subscribers && (
+                    <>
+                      <span className="font-semibold text-gray-700 dark:text-gray-300">{channel.subscribers}</span>
+                      {' • '}
+                    </>
+                  )}
+                  {(channel.videosCount > 0 || channelVideos.length > 0) && (
+                    <>
+                      <span className="font-semibold text-gray-700 dark:text-gray-300">
+                        {channel.videosCount || channelVideos.length}
+                      </span>{' '}
+                      videos
+                    </>
+                  )}
+                  {channel.viewsCount && (
+                    <>
+                      {' • '}
+                      <span className="font-semibold text-gray-700 dark:text-gray-300">{channel.viewsCount}</span>
+                    </>
+                  )}
                 </p>
-                <p className="text-xs text-gray-500">Joined {channel.joinedDate || 'Jan 2021'}</p>
+                {channel.joinedDate && (
+                  <p className="text-xs text-gray-500">{channel.joinedDate}</p>
+                )}
               </div>
             </div>
           </div>

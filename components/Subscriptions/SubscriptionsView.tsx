@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useMemo, useEffect, useCallback } from 'react';
+import React, { useState, useMemo, useEffect, useCallback, useSyncExternalStore } from 'react';
 import {
   Tv,
   CheckCircle2,
@@ -33,10 +33,49 @@ const getChannelInitialFallback = (title: string) => {
   return { initial, gradientClass: colors[colorIndex] };
 };
 
+const emptySubscribe = () => () => {};
+const getClientLastSyncedSnapshot = (): number | null => {
+  try {
+    const saved = window.localStorage.getItem('nexttube_subs_last_synced');
+    const parsed = saved ? Number(saved) : NaN;
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+  } catch {
+    return null;
+  }
+};
+const getServerLastSyncedSnapshot = (): number | null => null;
+
+function isRecentUpload(uploadedAt?: string): boolean {
+  if (!uploadedAt) return false;
+  const lower = uploadedAt.toLowerCase();
+  if (
+    lower.includes('detik') ||
+    lower.includes('second') ||
+    lower.includes('menit') ||
+    lower.includes('minute') ||
+    lower.includes('jam') ||
+    lower.includes('hour') ||
+    lower.includes('baru') ||
+    lower.includes('today') ||
+    lower.includes('hari ini') ||
+    lower.includes('live') ||
+    lower.includes('sekarang')
+  ) {
+    return true;
+  }
+  const dayMatch = lower.match(/(\d+)\s*(hari|days?)/);
+  if (dayMatch) {
+    const days = parseInt(dayMatch[1], 10);
+    return Number.isFinite(days) && days <= 3;
+  }
+  return false;
+}
+
 export const SubscriptionsView: React.FC = () => {
   const {
     channels,
     subscribedChannelIds,
+    historyVideoIds,
     videos,
     openChannel,
     isLoadingVideos,
@@ -46,20 +85,19 @@ export const SubscriptionsView: React.FC = () => {
 
   const [activeFilter, setActiveFilter] = useState<string>('all');
   const [selectedChannelFilter, setSelectedChannelFilter] = useState<string | null>(null);
-  const [dynamicChannelVideos, setDynamicChannelVideos] = useState<Video[]>([]);
-  const [isLoadingDynamic, setIsLoadingDynamic] = useState<boolean>(false);
+  const [dynamicState, setDynamicState] = useState<{
+    channelId: string;
+    videos: Video[];
+  }>({ channelId: '', videos: [] });
   const [syncedAllVideos, setSyncedAllVideos] = useState<Video[]>([]);
   const [isSyncingAll, setIsSyncingAll] = useState<boolean>(false);
-  const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(() => {
-    if (typeof window === 'undefined') return null;
-    try {
-      const saved = window.localStorage.getItem('nexttube_subs_last_synced');
-      const parsed = saved ? Number(saved) : NaN;
-      return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
-    } catch {
-      return null;
-    }
-  });
+  const storedLastSyncedAt = useSyncExternalStore(
+    emptySubscribe,
+    getClientLastSyncedSnapshot,
+    getServerLastSyncedSnapshot
+  );
+  const [localLastSyncedAt, setLocalLastSyncedAt] = useState<number | null>(null);
+  const lastSyncedAt = localLastSyncedAt ?? storedLastSyncedAt;
 
   // Subscribed channels list with robust fallback resolution
   const subscribedChannels = useMemo(() => {
@@ -94,13 +132,13 @@ export const SubscriptionsView: React.FC = () => {
   const selectedChannelObj = useMemo(() => {
     if (!selectedChannelFilter) return null;
     return (
-      channels.find(
+      subscribedChannels.find(
         (c) =>
           c.id === selectedChannelFilter ||
           c.title.toLowerCase() === selectedChannelFilter.toLowerCase()
       ) || null
     );
-  }, [channels, selectedChannelFilter]);
+  }, [subscribedChannels, selectedChannelFilter]);
 
   // Manual on-demand sync of latest uploads from all subscribed channels
   const handleSyncAllSubscriptions = useCallback(async () => {
@@ -143,7 +181,7 @@ export const SubscriptionsView: React.FC = () => {
         setSyncedAllVideos(merged);
       }
       const now = Date.now();
-      setLastSyncedAt(now);
+      setLocalLastSyncedAt(now);
       try {
         window.localStorage.setItem('nexttube_subs_last_synced', String(now));
       } catch {}
@@ -152,15 +190,15 @@ export const SubscriptionsView: React.FC = () => {
     }
   }, [isSyncingAll, subscribedChannels]);
 
-  // Automatically fetch real YouTube uploads when a specific channel is selected
+  // Automatically fetch real YouTube uploads when a specific channel is selected (keyed by channel id)
   useEffect(() => {
     let isCancelled = false;
 
     if (!selectedChannelObj) return;
+    const targetId = selectedChannelObj.id;
 
     const fetchVideosForChannel = async () => {
       try {
-        setIsLoadingDynamic(true);
         const params = new URLSearchParams({ tab: 'videos' });
         if (selectedChannelObj.id && selectedChannelObj.id.startsWith('UC') && selectedChannelObj.id.length === 24) {
           params.set('channelId', selectedChannelObj.id);
@@ -173,7 +211,7 @@ export const SubscriptionsView: React.FC = () => {
         if (chRes.ok) {
           const chData = await chRes.json();
           if (Array.isArray(chData.videos) && chData.videos.length > 0 && !isCancelled) {
-            setDynamicChannelVideos(chData.videos);
+            setDynamicState({ channelId: targetId, videos: chData.videos });
             return;
           }
         }
@@ -190,16 +228,16 @@ export const SubscriptionsView: React.FC = () => {
               channelAvatar: selectedChannelObj.avatar || v.channelAvatar,
               channelId: selectedChannelObj.id,
             }));
-            setDynamicChannelVideos(enriched);
+            setDynamicState({ channelId: targetId, videos: enriched });
             return;
           }
         }
       } catch (err) {
         console.warn('Channel dynamic video fetch note:', err);
-      } finally {
-        if (!isCancelled) {
-          setIsLoadingDynamic(false);
-        }
+      }
+
+      if (!isCancelled) {
+        setDynamicState({ channelId: targetId, videos: [] });
       }
     };
 
@@ -210,53 +248,58 @@ export const SubscriptionsView: React.FC = () => {
     };
   }, [selectedChannelObj]);
 
+  const isLoadingDynamic = Boolean(
+    selectedChannelObj && dynamicState.channelId !== selectedChannelObj.id
+  );
+  const dynamicChannelVideos = useMemo(
+    () =>
+      selectedChannelObj && dynamicState.channelId === selectedChannelObj.id
+        ? dynamicState.videos
+        : [],
+    [selectedChannelObj, dynamicState]
+  );
+
+  const historySet = useMemo(() => new Set(historyVideoIds), [historyVideoIds]);
+
   // Videos from subscribed channels
   const subscriptionVideos = useMemo(() => {
+    let list: Video[];
+
     if (selectedChannelObj && dynamicChannelVideos.length > 0) {
-      return dynamicChannelVideos;
-    }
-
-    if (!selectedChannelFilter && syncedAllVideos.length > 0) {
-      let synced = [...syncedAllVideos];
-      if (activeFilter === 'today') {
-        synced = synced.slice(0, 10);
-      } else if (activeFilter === 'unwatched') {
-        synced = synced.slice(0, 16);
-      }
-      return synced;
-    }
-
-    let list = videos.filter((v) => {
-      if (selectedChannelFilter) {
-        const filterLower = selectedChannelFilter.toLowerCase().replace(/^c-/, '').replace(/\s+/g, '');
-        const titleLower = v.channelTitle.toLowerCase().replace(/\s+/g, '');
-        return (
-          v.channelId === selectedChannelFilter ||
-          titleLower.includes(filterLower) ||
-          filterLower.includes(titleLower)
-        );
-      }
-      return subscribedChannelIds.some((id) => {
-        const idClean = id.toLowerCase().replace(/^c-/, '').replace(/\s+/g, '');
-        const chTitleClean = v.channelTitle.toLowerCase().replace(/\s+/g, '');
-        return (
-          id === v.channelId ||
-          chTitleClean.includes(idClean) ||
-          idClean.includes(chTitleClean) ||
-          channels.find((c) => c.id === id)?.title.toLowerCase() === v.channelTitle.toLowerCase()
-        );
+      list = [...dynamicChannelVideos];
+    } else if (!selectedChannelFilter && syncedAllVideos.length > 0) {
+      list = [...syncedAllVideos];
+    } else {
+      list = videos.filter((v) => {
+        if (selectedChannelFilter) {
+          const filterLower = selectedChannelFilter.toLowerCase().replace(/^c-/, '').replace(/\s+/g, '');
+          const titleLower = v.channelTitle.toLowerCase().replace(/\s+/g, '');
+          return (
+            v.channelId === selectedChannelFilter ||
+            (selectedChannelObj &&
+              v.channelTitle.toLowerCase() === selectedChannelObj.title.toLowerCase()) ||
+            titleLower.includes(filterLower) ||
+            filterLower.includes(titleLower)
+          );
+        }
+        return subscribedChannelIds.some((id) => {
+          const idClean = id.toLowerCase().replace(/^c-/, '').replace(/\s+/g, '');
+          const chTitleClean = v.channelTitle.toLowerCase().replace(/\s+/g, '');
+          return (
+            id === v.channelId ||
+            chTitleClean.includes(idClean) ||
+            idClean.includes(chTitleClean) ||
+            channels.find((c) => c.id === id)?.title.toLowerCase() === v.channelTitle.toLowerCase()
+          );
+        });
       });
-    });
-
-    // If channel filter had no direct video matches in state, provide general curated videos
-    if (selectedChannelFilter && list.length === 0) {
-      list = videos.slice(0, 6);
     }
 
-    if (activeFilter === 'today') {
-      list = list.slice(0, 8);
-    } else if (activeFilter === 'unwatched') {
-      list = list.slice(0, 12);
+    if (activeFilter === 'unwatched') {
+      list = list.filter((v) => !historySet.has(v.id) && !historySet.has(`yt-${v.youtubeId}`));
+    } else if (activeFilter === 'today') {
+      const recent = list.filter((v) => isRecentUpload(v.uploadedAt));
+      list = recent.length > 0 ? recent : list.slice(0, 8);
     }
 
     return list;
@@ -269,6 +312,7 @@ export const SubscriptionsView: React.FC = () => {
     dynamicChannelVideos,
     syncedAllVideos,
     activeFilter,
+    historySet,
   ]);
 
   // Recommended videos to supplement the feed

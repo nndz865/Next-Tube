@@ -1,27 +1,35 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useSyncExternalStore } from 'react';
 import Link from 'next/link';
 import { Sparkles, X, Shield, FolderHeart, Keyboard } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
 
 const STORAGE_KEY = 'nexttube_onboarding_v26_dismissed';
 
+const emptySubscribe = () => () => {};
+const getClientDismissedSnapshot = () => {
+  try {
+    return localStorage.getItem(STORAGE_KEY) === 'true';
+  } catch {
+    return false;
+  }
+};
+const getServerDismissedSnapshot = () => true;
+
 export const OnboardingBanner: React.FC = () => {
   const { setCurrentView, setIsShortcutsModalOpen, searchQuery } = useApp();
-  const [dismissed, setDismissed] = useState<boolean>(() => {
-    if (typeof window === 'undefined') return true;
-    try {
-      return localStorage.getItem(STORAGE_KEY) === 'true';
-    } catch {
-      return false;
-    }
-  });
+  const storedDismissed = useSyncExternalStore(
+    emptySubscribe,
+    getClientDismissedSnapshot,
+    getServerDismissedSnapshot
+  );
+  const [localDismissed, setLocalDismissed] = useState(false);
 
-  if (dismissed || searchQuery.trim()) return null;
+  if (storedDismissed || localDismissed || searchQuery.trim()) return null;
 
   const handleDismiss = () => {
-    setDismissed(true);
+    setLocalDismissed(true);
     try {
       localStorage.setItem(STORAGE_KEY, 'true');
     } catch {}

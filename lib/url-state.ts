@@ -90,7 +90,7 @@ export function buildAppUrl(input: BuildUrlInput, pathname = '/'): string {
     }
   } else if (input.currentView === 'channel' && input.activeChannelParam) {
     params.set('channel', input.activeChannelParam.trim());
-  } else if (input.searchQuery && input.searchQuery.trim()) {
+  } else if (input.currentView === 'home' && input.searchQuery && input.searchQuery.trim()) {
     params.set('q', input.searchQuery.trim());
   } else if (input.currentView !== 'home') {
     params.set('view', input.currentView);

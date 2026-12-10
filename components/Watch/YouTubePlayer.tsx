@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useRef, useState, useCallback } from 'react';
+import React, { useEffect, useRef, useState, useCallback, useSyncExternalStore } from 'react';
 import { Video, SponsorSegment, SponsorBlockSettings } from '@/types';
 import { SponsorBlockService, CATEGORY_LABELS } from '@/lib/sponsorblock';
 import { formatChapterTimestamp } from '@/lib/chapters';
@@ -73,6 +73,7 @@ export const YouTubePlayer: React.FC<YouTubePlayerProps> = ({ video, settings, o
   const {
     playerCurrentTime: globalCurrentTime,
     setPlayerCurrentTime: setGlobalCurrentTime,
+    livePlayerTimeRef,
     setPlayerDuration: setGlobalDuration,
     setIsPlayerPlaying: setGlobalIsPlaying,
     playbackPreferences,
@@ -90,8 +91,10 @@ export const YouTubePlayer: React.FC<YouTubePlayerProps> = ({ video, settings, o
   const lastCommandTsRef = useRef<number>(0);
   const hudTimerRef = useRef<NodeJS.Timeout | null>(null);
 
-  // Capture the initial seek time once on component mount to keep iframe.src completely static
-  const [initialStartSeconds] = useState<number>(() => Math.max(0, Math.floor(globalCurrentTime || 0)));
+  // Capture the initial seek time once on component mount (exact miniplayer handoff applied in onReady)
+  const [initialStartSeconds] = useState<number>(() =>
+    Math.max(0, Math.floor(globalCurrentTime || 0))
+  );
   const globalCurrentTimeRef = useRef<number>(globalCurrentTime);
   const playbackPrefsRef = useRef(playbackPreferences);
   useEffect(() => {
@@ -118,8 +121,10 @@ export const YouTubePlayer: React.FC<YouTubePlayerProps> = ({ video, settings, o
   const [embedAttempt, setEmbedAttempt] = useState<number>(0);
   const autoFallbackCountRef = useRef<number>(0);
   const [hudFeedback, setHudFeedback] = useState<string | null>(null);
-  const [supportsDocPiP] = useState<boolean>(
-    () => typeof window !== 'undefined' && 'documentPictureInPicture' in window
+  const supportsDocPiP = useSyncExternalStore(
+    () => () => {},
+    () => 'documentPictureInPicture' in window,
+    () => false
   );
 
   const showHud = useCallback((label: string) => {
@@ -274,6 +279,8 @@ export const YouTubePlayer: React.FC<YouTubePlayerProps> = ({ video, settings, o
         const currentTime = playerRef.current.getCurrentTime();
         if (typeof currentTime !== 'number' || isNaN(currentTime)) return;
 
+        // Keep shared zero-rerender ref synced so minimizing to miniplayer preserves exact timestamp
+        livePlayerTimeRef.current = currentTime;
         // Local state update for smooth player overlay UI
         setPlayerCurrentTime(currentTime);
 
@@ -319,7 +326,7 @@ export const YouTubePlayer: React.FC<YouTubePlayerProps> = ({ video, settings, o
         // Suppress polling error
       }
     }, 250);
-  }, [updateWatchProgress, video]);
+  }, [updateWatchProgress, video, livePlayerTimeRef]);
 
   const stopPlaybackPolling = useCallback(() => {
     if (pollerRef.current) {
@@ -368,8 +375,12 @@ export const YouTubePlayer: React.FC<YouTubePlayerProps> = ({ video, settings, o
                 if (prefs.defaultPlaybackRate !== 1 && typeof event.target.setPlaybackRate === 'function') {
                   event.target.setPlaybackRate(prefs.defaultPlaybackRate);
                 }
-                if (resumeTime > 0) {
-                  event.target.seekTo(resumeTime, true);
+                const exactResumeTime = Math.max(
+                  resumeTime,
+                  Math.floor(livePlayerTimeRef.current || 0)
+                );
+                if (exactResumeTime > 0) {
+                  event.target.seekTo(exactResumeTime, true);
                 }
                 event.target.playVideo();
                 if (typeof event.target.getDuration === 'function') {
@@ -453,19 +464,50 @@ export const YouTubePlayer: React.FC<YouTubePlayerProps> = ({ video, settings, o
       }
     };
 
-    // If script not loaded yet, inject it
-    if (!window.YT) {
-      const tag = document.createElement('script');
-      tag.src = 'https://www.youtube.com/iframe_api';
-      const firstScriptTag = document.getElementsByTagName('script')[0];
-      firstScriptTag?.parentNode?.insertBefore(tag, firstScriptTag);
+    let cancelled = false;
+    let readyPollTimer: ReturnType<typeof setInterval> | null = null;
 
-      window.onYouTubeIframeAPIReady = () => {
+    const tryBind = () => {
+      if (cancelled) return;
+      if (window.YT && window.YT.Player) {
+        if (readyPollTimer) {
+          clearInterval(readyPollTimer);
+          readyPollTimer = null;
+        }
         bindYTPlayer();
+      }
+    };
+
+    if (!window.YT) {
+      const existingScript = document.querySelector('script[src="https://www.youtube.com/iframe_api"]');
+      if (!existingScript) {
+        const tag = document.createElement('script');
+        tag.src = 'https://www.youtube.com/iframe_api';
+        const firstScriptTag = document.getElementsByTagName('script')[0];
+        firstScriptTag?.parentNode?.insertBefore(tag, firstScriptTag);
+      }
+      const prevReady = window.onYouTubeIframeAPIReady;
+      window.onYouTubeIframeAPIReady = () => {
+        prevReady?.();
+        tryBind();
       };
+      readyPollTimer = setInterval(tryBind, 250);
     } else if (window.YT && window.YT.Player) {
       bindYTPlayer();
+    } else {
+      // window.YT exists mid-load before YT.Player is defined
+      const prevReady = window.onYouTubeIframeAPIReady;
+      window.onYouTubeIframeAPIReady = () => {
+        prevReady?.();
+        tryBind();
+      };
+      readyPollTimer = setInterval(tryBind, 200);
     }
+
+    return () => {
+      cancelled = true;
+      if (readyPollTimer) clearInterval(readyPollTimer);
+    };
   }, [
     video,
     iframeElementId,
@@ -478,6 +520,7 @@ export const YouTubePlayer: React.FC<YouTubePlayerProps> = ({ video, settings, o
     setGlobalIsPlaying,
     setGlobalDuration,
     setGlobalCurrentTime,
+    livePlayerTimeRef,
     updateWatchProgress,
   ]);
 
@@ -642,21 +685,26 @@ export const YouTubePlayer: React.FC<YouTubePlayerProps> = ({ video, settings, o
   // Clean up timer, poller, and preserve playback position to global context on unmount
   useEffect(() => {
     return () => {
-      if (playerRef.current && typeof playerRef.current.getCurrentTime === 'function') {
+      if (playerRef.current) {
         try {
-          const finalTime = playerRef.current.getCurrentTime();
-          const finalDur = playerRef.current.getDuration?.() || 0;
-          if (typeof finalTime === 'number' && !isNaN(finalTime) && finalTime > 0) {
-            setGlobalCurrentTime(finalTime);
-            updateWatchProgress(video.id, finalTime, finalDur, video);
+          if (typeof playerRef.current.getCurrentTime === 'function') {
+            const finalTime = playerRef.current.getCurrentTime();
+            const finalDur = playerRef.current.getDuration?.() || 0;
+            if (typeof finalTime === 'number' && !isNaN(finalTime) && finalTime > 0) {
+              livePlayerTimeRef.current = finalTime;
+              setGlobalCurrentTime(finalTime);
+              updateWatchProgress(video.id, finalTime, finalDur, video);
+            }
           }
+          playerRef.current.destroy?.();
         } catch {}
+        playerRef.current = null;
       }
       if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
       if (hudTimerRef.current) clearTimeout(hudTimerRef.current);
       if (pollerRef.current) clearInterval(pollerRef.current);
     };
-  }, [setGlobalCurrentTime, updateWatchProgress, video]);
+  }, [setGlobalCurrentTime, livePlayerTimeRef, updateWatchProgress, video]);
 
   const activeCategoriesCount = segments.filter(
     (s) => settings.categories[s.category] ?? false

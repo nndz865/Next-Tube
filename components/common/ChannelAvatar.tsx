@@ -33,7 +33,8 @@ export const ChannelAvatar: React.FC<ChannelAvatarProps> = ({
   size = 'md',
   className,
 }) => {
-  const [failed, setFailed] = useState(false);
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const failed = Boolean(src && failedSrc === src);
 
   const safeName = name?.trim() || 'Channel';
   const initial = safeName.charAt(0).toUpperCase();
@@ -71,7 +72,7 @@ export const ChannelAvatar: React.FC<ChannelAvatarProps> = ({
       alt={safeName}
       loading="lazy"
       referrerPolicy="no-referrer"
-      onError={() => setFailed(true)}
+      onError={() => setFailedSrc(src)}
       className={cn(
         'rounded-full object-cover shrink-0 border border-[var(--border-default)] bg-[var(--bg-secondary)]',
         SIZE_MAP[size],

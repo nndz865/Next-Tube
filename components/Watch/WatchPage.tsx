@@ -202,6 +202,7 @@ export const WatchPage: React.FC = () => {
     activeVideo,
     videos,
     playVideoById,
+    updateVideoMetadata,
     subscribedChannelIds,
     toggleSubscribe,
     likedVideoIds,
@@ -315,22 +316,26 @@ export const WatchPage: React.FC = () => {
                 : fetched,
           }));
 
+          // Upgrade activeVideo & savedVideosMap so deep-linked videos get authentic title/owner across Like/Save/MiniPlayer
+          updateVideoMetadata(activeVideoId, fetched);
+
           if (fetched.channelTitle && !isPlaceholderChannelTitle(fetched.channelTitle)) {
-            updateChannelInState({
-              id: fetched.channelId || activeChannelId || `c-${rawYtId}`,
-              title: fetched.channelTitle,
-              avatar: fetched.channelAvatar || '',
-              banner: '',
-              handle:
-                fetched.channelHandle ||
-                `@${fetched.channelTitle.replace(/\s+/g, '').toLowerCase()}`,
-              subscribers: fetched.subscriberCount || '',
-              verified: Boolean(fetched.verified),
-              videosCount: 0,
-              description: '',
-              joinedDate: 'Bergabung di YouTube',
-              viewsCount: '',
-            });
+            updateChannelInState(
+              {
+                id: fetched.channelId || activeChannelId || `c-${rawYtId}`,
+                title: fetched.channelTitle,
+                avatar: fetched.channelAvatar || '',
+                banner: '',
+                handle: fetched.channelHandle || '',
+                subscribers: fetched.subscriberCount || '',
+                verified: Boolean(fetched.verified),
+                videosCount: 0,
+                description: '',
+                joinedDate: 'Bergabung di YouTube',
+                viewsCount: '',
+              },
+              activeChannelId || undefined
+            );
           }
         }
       } catch (err) {
@@ -343,14 +348,36 @@ export const WatchPage: React.FC = () => {
     return () => {
       isSubscribedEffect = false;
     };
-  }, [activeVideoId, activeYoutubeId, activeChannelId, updateChannelInState]);
+  }, [activeVideoId, activeYoutubeId, activeChannelId, updateChannelInState, updateVideoMetadata]);
 
-  // Fetch real-time live channel details (authentic avatar, @handle, exact subscribers) using the resolved real YouTube owner
+  const resolvedChannelIdForFetch = resolvedOwner?.channelId || '';
+  const resolvedChannelHandleForFetch = resolvedOwner?.channelHandle || '';
+  const resolvedChannelTitleForFetch = resolvedOwner?.channelTitle || '';
+  const resolvedChannelAvatarForFetch =
+    (liveDetails?.channelAvatar &&
+    !liveDetails.channelAvatar.includes('picsum.photos') &&
+    !liveDetails.channelAvatar.includes('dicebear.com')
+      ? liveDetails.channelAvatar
+      : activeVideo?.channelAvatar) || '';
+
+  // Fetch real-time live channel details (authentic avatar, @handle, exact subscribers) prioritizing UC... ID
   useEffect(() => {
     if (!activeVideoId || !channelLookupQuery) return;
     let isSubscribedEffect = true;
 
-    fetch(`/api/youtube/channel?q=${encodeURIComponent(channelLookupQuery)}`)
+    const chParams = new URLSearchParams();
+    if (isRealYouTubeChannelId(resolvedChannelIdForFetch)) {
+      chParams.set('channelId', resolvedChannelIdForFetch);
+    }
+    if (resolvedChannelHandleForFetch && resolvedChannelHandleForFetch.startsWith('@')) {
+      chParams.set('handle', resolvedChannelHandleForFetch);
+    }
+    if (resolvedChannelTitleForFetch && !isPlaceholderChannelTitle(resolvedChannelTitleForFetch)) {
+      chParams.set('title', resolvedChannelTitleForFetch);
+    }
+    if (!chParams.toString()) chParams.set('q', channelLookupQuery);
+
+    fetch(`/api/youtube/channel?${chParams.toString()}`)
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (isSubscribedEffect && data?.channel) {
@@ -382,18 +409,15 @@ export const WatchPage: React.FC = () => {
     return () => {
       isSubscribedEffect = false;
     };
-  }, [activeVideoId, channelLookupQuery]);
+  }, [
+    activeVideoId,
+    channelLookupQuery,
+    resolvedChannelIdForFetch,
+    resolvedChannelHandleForFetch,
+    resolvedChannelTitleForFetch,
+  ]);
 
   // Fetch ALL authentic videos belonging to the active video's real YouTube channel (with continuation pagination)
-  const resolvedChannelIdForFetch = resolvedOwner?.channelId || '';
-  const resolvedChannelHandleForFetch = resolvedOwner?.channelHandle || '';
-  const resolvedChannelTitleForFetch = resolvedOwner?.channelTitle || '';
-  const resolvedChannelAvatarForFetch =
-    (liveDetails?.channelAvatar &&
-    !liveDetails.channelAvatar.includes('picsum.photos') &&
-    !liveDetails.channelAvatar.includes('dicebear.com')
-      ? liveDetails.channelAvatar
-      : activeVideo?.channelAvatar) || '';
 
   useEffect(() => {
     if (!channelLookupQuery) return;
@@ -496,7 +520,9 @@ export const WatchPage: React.FC = () => {
         });
       }
     } catch {
-      setChannelVideosState((prev) => ({ ...prev, loadingMore: false }));
+      // handled in finally
+    } finally {
+      setChannelVideosState((prev) => (prev.loadingMore ? { ...prev, loadingMore: false } : prev));
     }
   };
 
@@ -734,30 +760,24 @@ export const WatchPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Theater Mode Full-Width Player Stage */}
-      {isTheaterMode && (
-        <div className="w-full max-w-[1600px] mx-auto mb-5">
-          <YouTubePlayer
-            key={`theater-${activeVideo.id}`}
-            video={activeVideo}
-            settings={sponsorBlockSettings}
-            onEnded={handleVideoEnded}
-          />
-        </div>
-      )}
-
-      <div className="flex flex-col lg:flex-row gap-6">
+      {/* Single Persistent Player Container — toggles Theater/Standard via CSS so playback never resets */}
+      <div
+        className={
+          isTheaterMode
+            ? 'flex flex-col gap-6'
+            : 'flex flex-col lg:flex-row gap-6'
+        }
+      >
         {/* MAIN COLUMN: Video Player & Details */}
         <div className="flex-1 min-w-0">
-          {/* Standard Mode Player */}
-          {!isTheaterMode && (
+          <div className={isTheaterMode ? 'w-full max-w-[1600px] mx-auto mb-2' : 'w-full'}>
             <YouTubePlayer
               key={activeVideo.id}
               video={activeVideo}
               settings={sponsorBlockSettings}
               onEnded={handleVideoEnded}
             />
-          )}
+          </div>
 
           {/* Video Title */}
           <h1
@@ -794,6 +814,7 @@ export const WatchPage: React.FC = () => {
                   className="w-10 h-10 rounded-full object-cover border border-gray-200 dark:border-[#383838] group-hover/chan:opacity-80 transition-opacity shrink-0"
                   referrerPolicy="no-referrer"
                   onError={(e) => {
+                    e.currentTarget.onerror = null;
                     e.currentTarget.src = `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(displayChannelTitle || 'YT')}&backgroundColor=e11d48,2563eb,d97706`;
                   }}
                 />
@@ -819,7 +840,7 @@ export const WatchPage: React.FC = () => {
 
               <button
                 id="watch-subscribe-btn"
-                onClick={() => toggleSubscribe(displayChannelId)}
+                onClick={() => toggleSubscribe(displayChannelId, activeVideo.channelId)}
                 className={`ml-1 px-4 py-2 rounded-full text-xs font-bold transition-all shadow-xs flex items-center gap-1.5 cursor-pointer active:scale-95 ${
                   isSubscribed
                     ? 'bg-gray-200 dark:bg-[#272727] text-gray-800 dark:text-gray-200 hover:bg-gray-300 dark:hover:bg-[#333]'

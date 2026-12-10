@@ -22,7 +22,6 @@ export const CategoryBar: React.FC = React.memo(() => {
     setSelectedCategory,
     setSearchQuery,
     setActiveVideo,
-    fetchTrendingVideos,
     personalization,
     updateCategoryPreferences,
     searchHistory,
@@ -101,9 +100,6 @@ export const CategoryBar: React.FC = React.memo(() => {
     setSelectedCategory(category);
     setSearchQuery('');
     setActiveVideo(null);
-    if (category !== selectedCategory) {
-      fetchTrendingVideos(false, category);
-    }
   };
 
   const togglePin = (cat: string) => {

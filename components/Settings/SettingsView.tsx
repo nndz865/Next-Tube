@@ -30,6 +30,8 @@ import {
   AlertTriangle,
   HardDrive,
   Smartphone,
+  Lock,
+  Unlock,
 } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
 import { CATEGORY_LABELS } from '@/lib/sponsorblock';
@@ -42,6 +44,11 @@ import {
   BackupValidationResult,
   validateAndParseBackup,
 } from '@/lib/backup';
+import {
+  decryptBackupPayload,
+  EncryptedBackupEnvelope,
+  isEncryptedBackupPayload,
+} from '@/lib/crypto-backup';
 import {
   parseExternalSubscriptions,
   SubscriptionImportFormat,
@@ -136,6 +143,10 @@ export const SettingsView: React.FC = () => {
   const [backupNotice, setBackupNotice] = useState<string | null>(null);
   const [importPreview, setImportPreview] = useState<BackupValidationResult | null>(null);
   const [importMode, setImportMode] = useState<'merge' | 'replace'>('merge');
+  const [pendingEncryptedBackup, setPendingEncryptedBackup] = useState<EncryptedBackupEnvelope | null>(null);
+  const [importPassphrase, setImportPassphrase] = useState('');
+  const [decryptError, setDecryptError] = useState<string | null>(null);
+  const [isDecrypting, setIsDecrypting] = useState(false);
   const [subImportPreview, setSubImportPreview] = useState<SubscriptionImportResult | null>(null);
   const [isCheckingUpdate, setIsCheckingUpdate] = useState<boolean>(false);
   const [updateStatus, setUpdateStatus] = useState<string | null>(null);
@@ -181,9 +192,9 @@ export const SettingsView: React.FC = () => {
     };
   }, [activeSection]);
 
-  const handleCopyLink = (url: string, name: string) => {
+  const handleCopyLink = async (url: string, name: string) => {
     try {
-      navigator.clipboard.writeText(url);
+      await navigator.clipboard.writeText(url);
       setCopiedLink(name);
       setTimeout(() => setCopiedLink(null), 2500);
     } catch {}
@@ -234,13 +245,46 @@ export const SettingsView: React.FC = () => {
     const reader = new FileReader();
     reader.onload = () => {
       const text = typeof reader.result === 'string' ? reader.result : '';
+      setDecryptError(null);
+      try {
+        const parsed = JSON.parse(text);
+        if (isEncryptedBackupPayload(parsed)) {
+          setPendingEncryptedBackup(parsed);
+          setImportPassphrase('');
+          setImportPreview(null);
+          return;
+        }
+      } catch {
+        // Fall through to standard validator for clear error message
+      }
+      setPendingEncryptedBackup(null);
       setImportPreview(validateAndParseBackup(text));
     };
     reader.onerror = () => {
+      setPendingEncryptedBackup(null);
       setImportPreview({ ok: false, error: 'Failed to read file.' });
     };
     reader.readAsText(file);
     e.target.value = '';
+  };
+
+  const handleDecryptBackup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pendingEncryptedBackup || !importPassphrase) return;
+    setIsDecrypting(true);
+    setDecryptError(null);
+    try {
+      const plaintext = await decryptBackupPayload(pendingEncryptedBackup, importPassphrase);
+      setImportPreview(validateAndParseBackup(plaintext));
+      setPendingEncryptedBackup(null);
+      setImportPassphrase('');
+    } catch (err) {
+      setDecryptError(
+        err instanceof Error ? err.message : 'Incorrect passphrase or corrupted encrypted backup.'
+      );
+    } finally {
+      setIsDecrypting(false);
+    }
   };
 
   const handleApplyImport = () => {
@@ -1280,6 +1324,58 @@ export const SettingsView: React.FC = () => {
                   className="hidden"
                 />
               </label>
+
+              {pendingEncryptedBackup && (
+                <form
+                  onSubmit={handleDecryptBackup}
+                  className="p-4 rounded-2xl border border-amber-500/40 bg-amber-50/50 dark:bg-amber-950/20 text-xs space-y-3"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 font-bold text-gray-900 dark:text-white">
+                      <Lock className="w-4 h-4 text-amber-500" />
+                      <span>Encrypted Backup Detected (AES-256-GCM)</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPendingEncryptedBackup(null);
+                        setImportPassphrase('');
+                        setDecryptError(null);
+                      }}
+                      className="text-gray-400 hover:text-gray-700 dark:hover:text-white cursor-pointer"
+                      aria-label="Cancel encrypted import"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                  <p className="text-[11px] text-gray-600 dark:text-gray-300">
+                    Enter the passphrase used when exporting this encrypted backup.
+                  </p>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="password"
+                      value={importPassphrase}
+                      onChange={(e) => setImportPassphrase(e.target.value)}
+                      placeholder="Backup passphrase..."
+                      autoComplete="off"
+                      className="flex-1 px-3 py-1.5 rounded-xl bg-[var(--bg-main)] border border-[var(--border-default)] text-gray-900 dark:text-white focus:outline-none focus:border-[var(--accent)]"
+                    />
+                    <button
+                      type="submit"
+                      disabled={isDecrypting || !importPassphrase}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold text-white accent-bg disabled:opacity-50 cursor-pointer"
+                    >
+                      <Unlock className="w-3.5 h-3.5" />
+                      <span>{isDecrypting ? 'Decrypting...' : 'Unlock'}</span>
+                    </button>
+                  </div>
+                  {decryptError && (
+                    <p className="text-[11px] font-semibold text-red-600 dark:text-red-400">
+                      {decryptError}
+                    </p>
+                  )}
+                </form>
+              )}
 
               {importPreview && (
                 <div

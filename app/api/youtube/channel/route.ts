@@ -365,7 +365,7 @@ export async function GET(request: NextRequest) {
       banner: banner || matchedInitial?.banner || '',
       handle: handleText.startsWith('@') ? handleText : `@${handleText}`,
       subscribers: cleanSubscribers || (matchedInitial?.subscribers ?? ''),
-      verified: true,
+      verified: Boolean(c4Header?.badges?.length || pageHeaderVM?.title?.dynamicTextViewModel?.text?.attachmentRuns?.length || matchedInitial?.verified),
       videosCount: parsedVideosCount || (matchedInitial?.videosCount ?? 0),
       description: description || (matchedInitial?.description ?? ''),
       joinedDate: joinedDateText || (matchedInitial?.joinedDate ?? 'Bergabung di YouTube'),
@@ -392,22 +392,22 @@ export async function GET(request: NextRequest) {
       );
     }
     
-    // Guaranteed synthetic fallback instead of 500 error
+    // Guaranteed clean fallback without fabricated subscriber/view counts
     const fallbackTitle = query.replace(/^@/, '').replace(/^c-/, '') || 'YouTube Creator';
     return NextResponse.json(
       {
         channel: {
-          id: `c-${fallbackTitle.toLowerCase().replace(/\s+/g, '-')}`,
+          id: isRealYouTubeChannelId(query) ? query : `c-${fallbackTitle.toLowerCase().replace(/\s+/g, '-')}`,
           title: fallbackTitle,
           avatar: `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(fallbackTitle)}&backgroundColor=e11d48,2563eb`,
           banner: '',
-          handle: `@${fallbackTitle.toLowerCase().replace(/\s+/g, '')}`,
-          subscribers: '250K+',
-          verified: true,
-          videosCount: 42,
-          description: `Channel resmi ${fallbackTitle} di NextTube.`,
+          handle: explicitHandle || '',
+          subscribers: '',
+          verified: false,
+          videosCount: 0,
+          description: '',
           joinedDate: 'Bergabung di YouTube',
-          viewsCount: '15.000.000 kali ditonton',
+          viewsCount: '',
         },
       },
       {
