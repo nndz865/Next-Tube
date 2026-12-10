@@ -1,4 +1,4 @@
-import { Video } from '@/types';
+import type { Video } from '@/types';
 import { parseYouTubeViews } from './youtube-views';
 import {
   buildCanonicalYouTubeChannelUrl,
@@ -62,17 +62,94 @@ interface InnerTubeSearchResult {
   isLive?: boolean;
 }
 
+export interface YouTubeSearchFilters {
+  uploadDate?: 'any' | 'hour' | 'today' | 'week' | 'month' | 'year';
+  duration?: 'any' | 'short' | 'medium' | 'long';
+  type?: 'any' | 'video' | 'shorts' | 'live';
+  sort?: 'relevance' | 'date' | 'views' | 'rating';
+}
+
+/**
+ * Encodes YouTube search filter options into YouTube's native base64 protobuf `sp` token.
+ * Matches YouTube's official search filter wire format (e.g. Video = "EgIQAQ==", Today = "EgIIAg==").
+ */
+export function encodeYouTubeSearchSp(filters?: YouTubeSearchFilters): string | undefined {
+  if (!filters) return undefined;
+
+  const subBytes: number[] = [];
+
+  const uploadDateMap: Record<string, number> = {
+    hour: 1,
+    today: 2,
+    week: 3,
+    month: 4,
+    year: 5,
+  };
+  if (filters.uploadDate && filters.uploadDate !== 'any' && uploadDateMap[filters.uploadDate]) {
+    subBytes.push(0x08, uploadDateMap[filters.uploadDate]);
+  }
+
+  // Always scope to video type when filtering by video/shorts/live or duration/date
+  const needsVideoType =
+    filters.type === 'video' ||
+    filters.type === 'shorts' ||
+    filters.type === 'live' ||
+    (filters.duration && filters.duration !== 'any') ||
+    (filters.uploadDate && filters.uploadDate !== 'any');
+
+  if (needsVideoType) {
+    subBytes.push(0x10, 0x01); // type = Video
+  }
+
+  const durationMap: Record<string, number> = {
+    short: 1,
+    long: 2,
+    medium: 3,
+  };
+  if (filters.duration && filters.duration !== 'any' && durationMap[filters.duration]) {
+    subBytes.push(0x18, durationMap[filters.duration]);
+  } else if (filters.type === 'shorts') {
+    subBytes.push(0x18, 1); // Short (< 4 min)
+  }
+
+  if (filters.type === 'live') {
+    subBytes.push(0x40, 0x01); // Live feature flag
+  }
+
+  const rootBytes: number[] = [];
+  const sortMap: Record<string, number> = {
+    rating: 1,
+    date: 2,
+    views: 3,
+  };
+  if (filters.sort && filters.sort !== 'relevance' && sortMap[filters.sort]) {
+    rootBytes.push(0x08, sortMap[filters.sort]);
+  }
+
+  if (subBytes.length > 0) {
+    rootBytes.push(0x12, subBytes.length, ...subBytes);
+  }
+
+  if (rootBytes.length === 0) return undefined;
+  return Buffer.from(rootBytes).toString('base64');
+}
+
 /**
  * Query YouTube InnerTube API for instant JSON search results
  */
 export async function searchViaInnerTube(
   query: string,
   limit = 40,
-  category = 'Hasil Pencarian'
+  category = 'Hasil Pencarian',
+  filters?: YouTubeSearchFilters
 ): Promise<InnerTubeSearchResult[]> {
+  const spToken = encodeYouTubeSearchSp(filters);
+  const effectiveQuery =
+    filters?.type === 'shorts' && !/#?shorts\b/i.test(query) ? `${query} #shorts` : query;
+
   for (const client of INNERTUBE_CLIENTS) {
     try {
-      const payload = {
+      const payload: Record<string, unknown> = {
         context: {
           client: {
             hl: 'id',
@@ -82,7 +159,8 @@ export async function searchViaInnerTube(
             ...(client.androidSdkVersion ? { androidSdkVersion: client.androidSdkVersion } : {}),
           },
         },
-        query,
+        query: effectiveQuery,
+        ...(spToken ? { params: spToken } : {}),
       };
 
       const res = await fetch('https://www.youtube.com/youtubei/v1/search', {
@@ -1260,5 +1338,711 @@ export async function fetchChannelVideosViaInnerTube(options: {
     };
   } catch {
     return { channelId: browseId, videos: [], continuation: null };
+  }
+}
+
+export interface YouTubeCommentItem {
+  id: string;
+  authorName: string;
+  authorAvatar: string;
+  authorHandle?: string;
+  authorIsChannelOwner?: boolean;
+  text: string;
+  likes: number;
+  likesText?: string;
+  publishedTime: string;
+  replyCount: number;
+  pinned?: boolean;
+  hearted?: boolean;
+}
+
+export interface YouTubeCommentsPage {
+  comments: YouTubeCommentItem[];
+  continuation: string | null;
+  totalCountText?: string;
+}
+
+function parseCompactCount(raw: string | number | undefined | null): number {
+  if (typeof raw === 'number' && Number.isFinite(raw)) return Math.max(0, Math.floor(raw));
+  if (!raw || typeof raw !== 'string') return 0;
+  const cleaned = raw.trim().toLowerCase().replace(/\s+/g, '');
+  if (!cleaned) return 0;
+  const match = cleaned.match(/^([\d.,]+)\s*([kmb]|rb|jt|m)?/i);
+  if (!match) return 0;
+  let numStr = match[1];
+  const suffix = (match[2] || '').toLowerCase();
+  if (suffix) {
+    numStr = numStr.replace(',', '.');
+  } else {
+    numStr = numStr.replace(/[.,]/g, '');
+  }
+  const base = Number.parseFloat(numStr);
+  if (!Number.isFinite(base)) return 0;
+  if (suffix === 'k' || suffix === 'rb') return Math.round(base * 1000);
+  if (suffix === 'm' || suffix === 'jt') return Math.round(base * 1_000_000);
+  if (suffix === 'b') return Math.round(base * 1_000_000_000);
+  return Math.round(base);
+}
+
+/**
+ * Pure parser for YouTube InnerTube `/next` comments responses.
+ * Supports both modern `commentEntityPayload` mutations (2024-2026) and classic `commentRenderer`.
+ */
+export function parseInnerTubeCommentsPayload(data: any): YouTubeCommentsPage {
+  const comments: YouTubeCommentItem[] = [];
+  const seenIds = new Set<string>();
+  let nextContinuation: string | null = null;
+  let totalCountText: string | undefined;
+
+  if (!data || typeof data !== 'object') {
+    return { comments: [], continuation: null };
+  }
+
+  // 1. Extract modern commentEntityPayload mutations from frameworkUpdates
+  const mutations = data?.frameworkUpdates?.entityBatchUpdate?.mutations;
+  const entityCommentMap = new Map<string, YouTubeCommentItem>();
+  const toolbarLikesMap = new Map<string, { likes: number; likesText: string; replyCount: number; hearted: boolean }>();
+
+  if (Array.isArray(mutations)) {
+    for (const mut of mutations) {
+      const toolbar = mut?.payload?.engagementToolbarStateEntityPayload;
+      if (toolbar && typeof mut?.entityKey === 'string') {
+        const heartState = toolbar.heartState;
+        toolbarLikesMap.set(mut.entityKey, {
+          likes: 0,
+          likesText: '',
+          replyCount: 0,
+          hearted: heartState === 'TOOLBAR_HEART_STATE_HEARTED',
+        });
+      }
+
+      const payload = mut?.payload?.commentEntityPayload;
+      if (!payload) continue;
+
+      const props = payload.properties || {};
+      const author = payload.author || {};
+      const toolbarData = payload.toolbar || {};
+      const commentId = String(props.commentId || mut.entityKey || '').trim();
+      const text = String(props.content?.content || '').trim();
+      if (!commentId || !text) continue;
+
+      const authorName = String(author.displayName || 'YouTube User').trim();
+      const likesText = String(toolbarData.likeCountNotliked || toolbarData.likeCountLiked || '').trim();
+      const replyText = String(toolbarData.replyCount || '').trim();
+      const avatarUrl =
+        payload.avatar?.image?.sources?.[payload.avatar.image.sources.length - 1]?.url ||
+        author.avatarThumbnailUrl ||
+        `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(authorName)}`;
+
+      const item: YouTubeCommentItem = {
+        id: commentId,
+        authorName,
+        authorHandle: authorName.startsWith('@') ? authorName : undefined,
+        authorAvatar: avatarUrl,
+        authorIsChannelOwner: Boolean(author.isCreator),
+        text,
+        likes: parseCompactCount(likesText),
+        likesText: likesText || undefined,
+        publishedTime: String(props.publishedTime || '').trim() || 'Recently',
+        replyCount: parseCompactCount(replyText),
+        hearted: Boolean(toolbarData.heartActiveTooltip),
+      };
+
+      entityCommentMap.set(commentId, item);
+      if (typeof mut.entityKey === 'string') {
+        entityCommentMap.set(mut.entityKey, item);
+      }
+    }
+  }
+
+  // 2. Walk onResponseReceivedEndpoints to preserve exact ordering, pinned flags, and continuation token
+  const endpoints = data?.onResponseReceivedEndpoints;
+  if (Array.isArray(endpoints)) {
+    for (const ep of endpoints) {
+      const headerCount =
+        ep?.reloadContinuationItemsCommand?.continuationItems?.[0]?.commentsHeaderRenderer?.countText
+          ?.runs?.map((r: any) => r.text).join('') ||
+        ep?.reloadContinuationItemsCommand?.continuationItems?.[0]?.commentsHeaderRenderer?.commentsCount
+          ?.runs?.map((r: any) => r.text).join('');
+      if (headerCount) {
+        totalCountText = headerCount;
+      }
+
+      const items =
+        ep?.reloadContinuationItemsCommand?.continuationItems ||
+        ep?.appendContinuationItemsAction?.continuationItems ||
+        [];
+
+      for (const item of items) {
+        if (item?.continuationItemRenderer) {
+          const tok =
+            item.continuationItemRenderer?.continuationEndpoint?.continuationCommand?.token ||
+            item.continuationItemRenderer?.button?.buttonRenderer?.command?.continuationCommand?.token;
+          if (typeof tok === 'string' && tok.length > 0) {
+            nextContinuation = tok;
+          }
+          continue;
+        }
+
+        const thread = item?.commentThreadRenderer;
+        if (!thread) continue;
+
+        // Modern commentViewModel pointing to entityCommentMap
+        const cvm = thread.commentViewModel?.commentViewModel;
+        if (cvm) {
+          const matched =
+            entityCommentMap.get(cvm.commentId) ||
+            entityCommentMap.get(cvm.commentKey);
+          if (matched && !seenIds.has(matched.id)) {
+            seenIds.add(matched.id);
+            comments.push({
+              ...matched,
+              pinned: Boolean(cvm.pinnedText),
+            });
+          }
+          continue;
+        }
+
+        // Classic commentRenderer fallback
+        const cr = thread.comment?.commentRenderer;
+        if (cr?.commentId) {
+          const text =
+            cr.contentText?.runs?.map((r: any) => r.text).join('') ||
+            cr.contentText?.simpleText ||
+            '';
+          if (!text.trim() || seenIds.has(cr.commentId)) continue;
+          seenIds.add(cr.commentId);
+          const authorName = cr.authorText?.simpleText || 'YouTube User';
+          const thumbs = cr.authorThumbnail?.thumbnails || [];
+          const likesText = cr.voteCount?.simpleText || cr.voteCount?.accessibility?.accessibilityData?.label || '';
+          comments.push({
+            id: cr.commentId,
+            authorName,
+            authorAvatar:
+              thumbs[thumbs.length - 1]?.url ||
+              `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(authorName)}`,
+            authorIsChannelOwner: Boolean(cr.authorIsChannelOwner),
+            text: text.trim(),
+            likes: parseCompactCount(likesText),
+            likesText: likesText || undefined,
+            publishedTime:
+              cr.publishedTimeText?.runs?.[0]?.text ||
+              cr.publishedTimeText?.simpleText ||
+              'Recently',
+            replyCount: typeof cr.replyCount === 'number' ? cr.replyCount : 0,
+            pinned: Boolean(cr.pinnedCommentBadge),
+            hearted: Boolean(cr.actionButtons?.commentActionButtonsRenderer?.creatorHeart),
+          });
+        }
+      }
+    }
+  }
+
+  // 3. Fallback: if mutations had comments not referenced by thread wrappers, include them directly
+  if (comments.length === 0 && entityCommentMap.size > 0) {
+    for (const item of entityCommentMap.values()) {
+      if (!seenIds.has(item.id)) {
+        seenIds.add(item.id);
+        comments.push(item);
+      }
+    }
+  }
+
+  return {
+    comments,
+    continuation: nextContinuation,
+    totalCountText,
+  };
+}
+
+/**
+ * Extracts the initial comments continuation token from a `/next` watch response.
+ */
+function extractInitialCommentsToken(
+  nextData: any,
+  sort: 'top' | 'newest'
+): string | null {
+  let firstToken: string | null = null;
+  let newestToken: string | null = null;
+
+  const walk = (node: any) => {
+    if (!node || typeof node !== 'object') return;
+
+    // Sort menu options inside comments header / engagement panel
+    if (node.sortFilterSubMenuRenderer?.subMenuItems && Array.isArray(node.sortFilterSubMenuRenderer.subMenuItems)) {
+      const items = node.sortFilterSubMenuRenderer.subMenuItems;
+      const topTok = items[0]?.serviceEndpoint?.continuationCommand?.token;
+      const newTok = items[1]?.serviceEndpoint?.continuationCommand?.token;
+      if (typeof topTok === 'string' && !firstToken) firstToken = topTok;
+      if (typeof newTok === 'string' && !newestToken) newestToken = newTok;
+    }
+
+    // Engagement panel comments section continuation
+    if (node.engagementPanelSectionListRenderer) {
+      const panel = node.engagementPanelSectionListRenderer;
+      const targetId = String(panel.targetId || '');
+      const panelId = String(panel.panelIdentifier || '');
+      if (targetId.includes('comment') || panelId.includes('comment')) {
+        const items =
+          panel.content?.sectionListRenderer?.contents?.[0]?.itemSectionRenderer?.contents || [];
+        for (const it of items) {
+          const tok = it?.continuationItemRenderer?.continuationEndpoint?.continuationCommand?.token;
+          if (typeof tok === 'string' && tok.length > 0 && !firstToken) {
+            firstToken = tok;
+          }
+        }
+      }
+    }
+
+    // Standard watch page itemSectionRenderer with sectionIdentifier === 'comment-item-section'
+    if (node.itemSectionRenderer?.sectionIdentifier === 'comment-item-section') {
+      const items = node.itemSectionRenderer?.contents || [];
+      for (const it of items) {
+        const tok = it?.continuationItemRenderer?.continuationEndpoint?.continuationCommand?.token;
+        if (typeof tok === 'string' && tok.length > 0 && !firstToken) {
+          firstToken = tok;
+        }
+      }
+    }
+
+    for (const key of Object.keys(node)) {
+      if (key === 'frameworkUpdates' || key === 'playerOverlays') continue;
+      walk(node[key]);
+    }
+  };
+
+  walk(nextData);
+  if (sort === 'newest' && newestToken) return newestToken;
+  return firstToken;
+}
+
+/**
+ * Fetches authentic YouTube comments for a video or Short via InnerTube `/next`.
+ */
+export async function fetchYouTubeCommentsViaInnerTube(
+  videoId: string,
+  options: { sort?: 'top' | 'newest'; continuation?: string } = {}
+): Promise<YouTubeCommentsPage> {
+  const sort = options.sort || 'top';
+  try {
+    let token = options.continuation || null;
+
+    // Step 1: Fetch watch `/next` to obtain comments section continuation token
+    if (!token) {
+      const initRes = await fetch('https://www.youtube.com/youtubei/v1/next', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'User-Agent': MODERN_WEB_CLIENT.userAgent,
+          'Accept-Language': 'id-ID,id;q=0.9,en-US;q=0.8,en;q=0.7',
+        },
+        body: JSON.stringify({
+          context: {
+            client: {
+              hl: 'id',
+              gl: 'ID',
+              clientName: MODERN_WEB_CLIENT.clientName,
+              clientVersion: MODERN_WEB_CLIENT.clientVersion,
+            },
+          },
+          videoId,
+        }),
+        signal: AbortSignal.timeout(5500),
+      });
+
+      if (!initRes.ok) return { comments: [], continuation: null };
+      const initData = await initRes.json();
+      token = extractInitialCommentsToken(initData, sort);
+      if (!token) return { comments: [], continuation: null };
+    }
+
+    // Step 2: Fetch comments page via `/next` continuation
+    const commentsRes = await fetch('https://www.youtube.com/youtubei/v1/next', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'User-Agent': MODERN_WEB_CLIENT.userAgent,
+        'Accept-Language': 'id-ID,id;q=0.9,en-US;q=0.8,en;q=0.7',
+      },
+      body: JSON.stringify({
+        context: {
+          client: {
+            hl: 'id',
+            gl: 'ID',
+            clientName: MODERN_WEB_CLIENT.clientName,
+            clientVersion: MODERN_WEB_CLIENT.clientVersion,
+          },
+        },
+        continuation: token,
+      }),
+      signal: AbortSignal.timeout(5500),
+    });
+
+    if (!commentsRes.ok) return { comments: [], continuation: null };
+    const commentsData = await commentsRes.json();
+
+    // If user requested "newest" on initial load and the header exposes a dedicated newest sort token, re-fetch once
+    if (!options.continuation && sort === 'newest') {
+      const sortToken = extractInitialCommentsToken(commentsData, 'newest');
+      if (sortToken && sortToken !== token) {
+        const newestRes = await fetch('https://www.youtube.com/youtubei/v1/next', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'User-Agent': MODERN_WEB_CLIENT.userAgent,
+            'Accept-Language': 'id-ID,id;q=0.9,en-US;q=0.8,en;q=0.7',
+          },
+          body: JSON.stringify({
+            context: {
+              client: {
+                hl: 'id',
+                gl: 'ID',
+                clientName: MODERN_WEB_CLIENT.clientName,
+                clientVersion: MODERN_WEB_CLIENT.clientVersion,
+              },
+            },
+            continuation: sortToken,
+          }),
+          signal: AbortSignal.timeout(5000),
+        });
+        if (newestRes.ok) {
+          const newestData = await newestRes.json();
+          return parseInnerTubeCommentsPayload(newestData);
+        }
+      }
+    }
+
+    return parseInnerTubeCommentsPayload(commentsData);
+  } catch {
+    return { comments: [], continuation: null };
+  }
+}
+
+export interface YouTubeChannelPlaylist {
+  playlistId: string;
+  title: string;
+  videoCount: number;
+  videoCountText: string;
+  thumbnailUrl: string;
+  firstVideoId?: string;
+  updatedText?: string;
+}
+
+export interface ChannelPlaylistsPageResult {
+  channelId: string | null;
+  playlists: YouTubeChannelPlaylist[];
+  continuation: string | null;
+}
+
+const CHANNEL_PLAYLISTS_TAB_PARAM = 'EgZwbGF5bGlzdHPyBgQKAkIA';
+
+/**
+ * Pure parser for YouTube channel `/playlists` tab InnerTube `/browse` payload.
+ * Supports both modern `lockupViewModel` playlists and classic `gridPlaylistRenderer`.
+ */
+export function parseInnerTubeChannelPlaylistsPayload(data: any): {
+  playlists: YouTubeChannelPlaylist[];
+  continuation: string | null;
+} {
+  const playlists: YouTubeChannelPlaylist[] = [];
+  const seen = new Set<string>();
+  let nextContinuation: string | null = null;
+
+  if (!data || typeof data !== 'object') {
+    return { playlists: [], continuation: null };
+  }
+
+  const pushPlaylist = (pl: YouTubeChannelPlaylist) => {
+    if (!pl.playlistId || seen.has(pl.playlistId)) return;
+    seen.add(pl.playlistId);
+    playlists.push(pl);
+  };
+
+  const walk = (node: any) => {
+    if (!node || typeof node !== 'object') return;
+
+    if (node.continuationItemRenderer) {
+      const tok =
+        node.continuationItemRenderer?.continuationEndpoint?.continuationCommand?.token;
+      if (typeof tok === 'string' && tok.length > 0 && !nextContinuation) {
+        nextContinuation = tok;
+      }
+      return;
+    }
+
+    // 1. Modern lockupViewModel (playlist)
+    if (
+      node.lockupViewModel &&
+      (node.lockupViewModel.contentType === 'LOCKUP_CONTENT_TYPE_PLAYLIST' ||
+        node.lockupViewModel.rendererContext?.commandContext?.onTap?.innertubeCommand?.watchEndpoint
+          ?.playlistId)
+    ) {
+      const l = node.lockupViewModel;
+      const watchEp =
+        l.rendererContext?.commandContext?.onTap?.innertubeCommand?.watchEndpoint || {};
+      const playlistId = String(watchEp.playlistId || l.contentId || '').trim();
+      if (playlistId && playlistId.length >= 10) {
+        const title =
+          l.metadata?.lockupMetadataViewModel?.title?.content || 'Playlist';
+        const badgeText =
+          l.contentImage?.collectionThumbnailViewModel?.primaryThumbnail?.thumbnailViewModel
+            ?.overlays?.[0]?.thumbnailOverlayBadgeViewModel?.thumbnailBadges?.[0]
+            ?.thumbnailBadgeViewModel?.text || '';
+        const sources =
+          l.contentImage?.collectionThumbnailViewModel?.primaryThumbnail?.thumbnailViewModel?.image
+            ?.sources ||
+          l.contentImage?.thumbnailViewModel?.image?.sources ||
+          [];
+        const thumbUrl =
+          Array.isArray(sources) && sources.length > 0
+            ? sources[sources.length - 1]?.url
+            : watchEp.videoId
+            ? `https://i.ytimg.com/vi/${watchEp.videoId}/hqdefault.jpg`
+            : '';
+        const rows =
+          l.metadata?.lockupMetadataViewModel?.metadata?.contentMetadataViewModel?.metadataRows ||
+          [];
+        const updatedText =
+          rows
+            .flatMap((r: any) => r?.metadataParts || [])
+            .map((p: any) => p?.text?.content)
+            .find((t: any) => typeof t === 'string' && /update|diperbarui|ago|lalu|video/i.test(t)) ||
+          undefined;
+
+        const countMatch = String(badgeText).match(/\d[\d.,]*/);
+        const videoCount = countMatch ? parseCompactCount(countMatch[0]) : 0;
+
+        pushPlaylist({
+          playlistId,
+          title,
+          videoCount,
+          videoCountText: badgeText || (videoCount > 0 ? `${videoCount} videos` : 'Playlist'),
+          thumbnailUrl: thumbUrl,
+          firstVideoId: typeof watchEp.videoId === 'string' ? watchEp.videoId : undefined,
+          updatedText,
+        });
+      }
+      return;
+    }
+
+    // 2. Classic gridPlaylistRenderer / playlistRenderer
+    const gp = node.gridPlaylistRenderer || node.playlistRenderer;
+    if (gp?.playlistId) {
+      const playlistId = String(gp.playlistId).trim();
+      const title =
+        gp.title?.runs?.map((r: any) => r.text).join('') ||
+        gp.title?.simpleText ||
+        'Playlist';
+      const videoCountText =
+        gp.videoCountShortText?.simpleText ||
+        gp.videoCountText?.runs?.map((r: any) => r.text).join('') ||
+        gp.videoCount ||
+        '';
+      const thumbs = gp.thumbnail?.thumbnails || gp.thumbnails?.[0]?.thumbnails || [];
+      const firstVideoId = gp.navigationEndpoint?.watchEndpoint?.videoId;
+      const thumbUrl =
+        thumbs.length > 0
+          ? thumbs[thumbs.length - 1]?.url
+          : firstVideoId
+          ? `https://i.ytimg.com/vi/${firstVideoId}/hqdefault.jpg`
+          : '';
+      const updatedText =
+        gp.publishedTimeText?.simpleText ||
+        gp.shortBylineText?.runs?.[0]?.text ||
+        undefined;
+
+      pushPlaylist({
+        playlistId,
+        title,
+        videoCount: parseCompactCount(videoCountText),
+        videoCountText: videoCountText ? `${videoCountText}` : 'Playlist',
+        thumbnailUrl: thumbUrl,
+        firstVideoId: typeof firstVideoId === 'string' ? firstVideoId : undefined,
+        updatedText,
+      });
+      return;
+    }
+
+    for (const key of Object.keys(node)) {
+      if (key === 'frameworkUpdates' || key === 'responseContext') continue;
+      walk(node[key]);
+    }
+  };
+
+  walk(data);
+  return { playlists, continuation: nextContinuation };
+}
+
+/**
+ * Fetches authentic playlists created by a YouTube channel via InnerTube `/browse`.
+ */
+export async function fetchChannelPlaylistsViaInnerTube(options: {
+  channelId?: string;
+  handle?: string;
+  title?: string;
+  continuation?: string;
+}): Promise<ChannelPlaylistsPageResult> {
+  let browseId: string | null = null;
+
+  if (!options.continuation) {
+    browseId = await resolveYouTubeChannelBrowseId({
+      channelId: options.channelId,
+      handle: options.handle,
+      title: options.title,
+    });
+    if (!browseId) {
+      return { channelId: null, playlists: [], continuation: null };
+    }
+  } else {
+    browseId =
+      options.channelId && isRealYouTubeChannelId(options.channelId)
+        ? options.channelId
+        : null;
+  }
+
+  try {
+    const bodyPayload: Record<string, unknown> = {
+      context: {
+        client: {
+          hl: 'id',
+          gl: 'ID',
+          clientName: MODERN_WEB_CLIENT.clientName,
+          clientVersion: MODERN_WEB_CLIENT.clientVersion,
+        },
+      },
+    };
+    if (options.continuation) {
+      bodyPayload.continuation = options.continuation;
+    } else {
+      bodyPayload.browseId = browseId;
+      bodyPayload.params = CHANNEL_PLAYLISTS_TAB_PARAM;
+    }
+
+    const res = await fetch('https://www.youtube.com/youtubei/v1/browse', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'User-Agent': MODERN_WEB_CLIENT.userAgent,
+        'Accept-Language': 'id-ID,id;q=0.9,en-US;q=0.8,en;q=0.7',
+      },
+      body: JSON.stringify(bodyPayload),
+      signal: AbortSignal.timeout(6000),
+    });
+
+    if (!res.ok) {
+      return { channelId: browseId, playlists: [], continuation: null };
+    }
+
+    const data = await res.json();
+    const parsed = parseInnerTubeChannelPlaylistsPayload(data);
+    return {
+      channelId: browseId,
+      playlists: parsed.playlists,
+      continuation: parsed.continuation,
+    };
+  } catch {
+    return { channelId: browseId, playlists: [], continuation: null };
+  }
+}
+
+/**
+ * Fetches videos inside a public YouTube playlist (`VL<playlistId>`) via InnerTube `/browse`.
+ */
+export async function fetchPlaylistVideosViaInnerTube(
+  playlistId: string,
+  limit = 40
+): Promise<Video[]> {
+  try {
+    const cleanId = playlistId.replace(/^VL/, '');
+    const res = await fetch('https://www.youtube.com/youtubei/v1/browse', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'User-Agent': MODERN_WEB_CLIENT.userAgent,
+        'Accept-Language': 'id-ID,id;q=0.9,en-US;q=0.8,en;q=0.7',
+      },
+      body: JSON.stringify({
+        context: {
+          client: {
+            hl: 'id',
+            gl: 'ID',
+            clientName: MODERN_WEB_CLIENT.clientName,
+            clientVersion: MODERN_WEB_CLIENT.clientVersion,
+          },
+        },
+        browseId: `VL${cleanId}`,
+      }),
+      signal: AbortSignal.timeout(6000),
+    });
+
+    if (!res.ok) return [];
+    const data = await res.json();
+    const videos: Video[] = [];
+    const seen = new Set<string>();
+
+    const walk = (node: any) => {
+      if (!node || typeof node !== 'object' || videos.length >= limit) return;
+      const pv = node.playlistVideoRenderer;
+      if (pv?.videoId && !seen.has(pv.videoId)) {
+        const ytId = String(pv.videoId).trim();
+        if (/^[a-zA-Z0-9_-]{11}$/.test(ytId)) {
+          seen.add(ytId);
+          const title =
+            pv.title?.runs?.map((r: any) => r.text).join('') ||
+            pv.title?.simpleText ||
+            'YouTube Video';
+          const channelTitle =
+            pv.shortBylineText?.runs?.[0]?.text || 'YouTube Creator';
+          const channelId =
+            pv.shortBylineText?.runs?.[0]?.navigationEndpoint?.browseEndpoint?.browseId ||
+            `c-${ytId}`;
+          const thumbs = pv.thumbnail?.thumbnails || [];
+          const thumbUrl =
+            thumbs.length > 0
+              ? thumbs[thumbs.length - 1]?.url
+              : `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`;
+          const duration =
+            pv.lengthText?.simpleText ||
+            pv.lengthText?.runs?.[0]?.text ||
+            '0:00';
+          const viewsText =
+            pv.videoInfo?.runs?.[0]?.text || '';
+          const uploadedAt =
+            pv.videoInfo?.runs?.[2]?.text || 'Playlist';
+
+          videos.push({
+            id: `yt-${ytId}`,
+            youtubeId: ytId,
+            title,
+            description: '',
+            channelTitle,
+            channelId,
+            channelAvatar: `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(channelTitle)}`,
+            subscriberCount: '',
+            verified: true,
+            thumbnailUrl: thumbUrl,
+            views: parseYouTubeViews(viewsText, null, 0),
+            likes: 0,
+            dislikes: 0,
+            uploadedAt,
+            duration: normalizeYouTubeDuration(duration),
+            category: 'Playlist',
+            tags: [channelTitle, 'Playlist'],
+            commentsCount: 0,
+          });
+        }
+        return;
+      }
+
+      for (const key of Object.keys(node)) {
+        if (key === 'frameworkUpdates' || key === 'responseContext') continue;
+        walk(node[key]);
+      }
+    };
+
+    walk(data);
+    return videos;
+  } catch {
+    return [];
   }
 }

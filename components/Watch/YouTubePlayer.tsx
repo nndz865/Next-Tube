@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { Video, SponsorSegment, SponsorBlockSettings } from '@/types';
 import { SponsorBlockService, CATEGORY_LABELS } from '@/lib/sponsorblock';
+import { formatChapterTimestamp } from '@/lib/chapters';
 import { useApp } from '@/context/AppContext';
 import {
   Shield,
@@ -519,6 +520,27 @@ export const YouTubePlayer: React.FC<YouTubePlayerProps> = ({ video, settings, o
               p.seekTo?.(next, true);
               setPlayerCurrentTime(next);
               showHud(cmd.value > 0 ? `+${cmd.value}s` : `${cmd.value}s`);
+            }
+            break;
+          }
+          case 'seek-to': {
+            if (typeof cmd.value === 'number' && Number.isFinite(cmd.value)) {
+              const target = Math.max(0, cmd.value);
+              if (p && typeof p.seekTo === 'function') {
+                p.seekTo(target, true);
+                p.playVideo?.();
+              } else if (iframeRef.current?.contentWindow) {
+                iframeRef.current.contentWindow.postMessage(
+                  JSON.stringify({ event: 'command', func: 'seekTo', args: [target, true] }),
+                  '*'
+                );
+                iframeRef.current.contentWindow.postMessage(
+                  JSON.stringify({ event: 'command', func: 'playVideo', args: [] }),
+                  '*'
+                );
+              }
+              setPlayerCurrentTime(target);
+              showHud(`Jump to ${formatChapterTimestamp(target)}`);
             }
             break;
           }

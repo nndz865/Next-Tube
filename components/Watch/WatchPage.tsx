@@ -44,6 +44,7 @@ import {
 } from '@/lib/youtube-owner';
 import { Surface } from '@/components/common';
 import { PLAYBACK_RATES } from '@/lib/shortcuts';
+import { extractVideoChapters, parseTimestampToSeconds } from '@/lib/chapters';
 
 const viewsNumberFormatter = new Intl.NumberFormat();
 
@@ -150,15 +151,18 @@ const formatSubscriberCount = (subText: string | undefined): string => {
   return `${clean} subscribers`;
 };
 
-// Helper to auto-linkify URLs inside the video description
-const renderDescriptionText = (text: string) => {
+// Helper to auto-linkify URLs AND clickable video timestamps inside the video description
+const renderDescriptionText = (
+  text: string,
+  onSeekSeconds?: (seconds: number) => void
+) => {
   if (!text) return 'Tidak ada deskripsi video.';
 
-  const urlRegex = /(https?:\/\/[^\s]+)/g;
-  const parts = text.split(urlRegex);
+  const tokenRegex = /(https?:\/\/[^\s]+|\b(?:\d{1,2}:)?[0-5]?\d:[0-5]\d\b)/g;
+  const parts = text.split(tokenRegex);
 
   return parts.map((part, index) => {
-    if (part.match(urlRegex)) {
+    if (/^https?:\/\//.test(part)) {
       return (
         <a
           key={index}
@@ -172,7 +176,24 @@ const renderDescriptionText = (text: string) => {
         </a>
       );
     }
-    return part;
+    const seconds = parseTimestampToSeconds(part);
+    if (seconds !== null && onSeekSeconds) {
+      return (
+        <button
+          key={index}
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onSeekSeconds(seconds);
+          }}
+          className="text-blue-600 dark:text-blue-400 hover:underline font-semibold tabular-nums cursor-pointer"
+          title={`Lompat ke ${part}`}
+        >
+          {part}
+        </button>
+      );
+    }
+    return <React.Fragment key={index}>{part}</React.Fragment>;
   });
 };
 
@@ -922,6 +943,44 @@ export const WatchPage: React.FC = () => {
             muted
             className="mt-4 p-4 text-xs sm:text-sm text-gray-800 dark:text-gray-200 transition-all"
           >
+            {/* Interactive Video Chapters Strip (auto-extracted from description timestamps) */}
+            {(() => {
+              const chapters = extractVideoChapters(displayDescription);
+              if (chapters.length === 0) return null;
+              return (
+                <div
+                  id="watch-video-chapters"
+                  className="mb-3 pb-3 border-b border-gray-200/70 dark:border-[#2a2a2a]"
+                >
+                  <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400 mb-2">
+                    <Clock className="w-3.5 h-3.5 accent-text" />
+                    <span>Chapters ({chapters.length})</span>
+                  </div>
+                  <div className="flex items-center gap-2 overflow-x-auto overscroll-x-contain no-scrollbar pb-1">
+                    {chapters.map((ch) => (
+                      <button
+                        key={`ch-${ch.startSeconds}`}
+                        type="button"
+                        onClick={() => {
+                          dispatchPlayerCommand('seek-to', ch.startSeconds);
+                          window.scrollTo({ top: 0, behavior: 'smooth' });
+                        }}
+                        className="shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white dark:bg-[#222222] hover:bg-gray-100 dark:hover:bg-[#2d2d2d] border border-gray-200 dark:border-[#333] text-xs transition-colors cursor-pointer"
+                        title={`${ch.formattedTime} — ${ch.title}`}
+                      >
+                        <span className="font-mono font-bold text-[11px] accent-text tabular-nums">
+                          {ch.formattedTime}
+                        </span>
+                        <span className="max-w-[180px] truncate font-medium text-gray-800 dark:text-gray-200">
+                          {ch.title}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              );
+            })()}
+
             {/* Header info (views, date, category) */}
             <div className="flex items-center gap-2 font-bold text-gray-900 dark:text-white mb-2.5 flex-wrap">
               <span>{formatViews(displayViews)} views</span>
@@ -940,7 +999,10 @@ export const WatchPage: React.FC = () => {
                 isDescExpanded ? 'max-h-none' : 'line-clamp-3'
               }`}
             >
-              {renderDescriptionText(displayDescription)}
+              {renderDescriptionText(displayDescription, (secs) => {
+                dispatchPlayerCommand('seek-to', secs);
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              })}
             </div>
 
             {/* Tags */}
@@ -1111,7 +1173,15 @@ export const WatchPage: React.FC = () => {
           )}
 
           {/* Comments Section Component */}
-          <CommentSection videoId={activeVideo.id} commentsCount={activeVideo.commentsCount} />
+          <CommentSection
+            videoId={activeVideo.id}
+            youtubeId={activeVideo.youtubeId}
+            commentsCount={activeVideo.commentsCount}
+            onSeekSeconds={(secs) => {
+              dispatchPlayerCommand('seek-to', secs);
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+          />
         </div>
 
         {/* RIGHT SIDEBAR: Playback Queue + Up Next / Related Videos */}

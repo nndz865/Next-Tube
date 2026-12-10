@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import YouTube from 'youtube-sr';
 import { parseYouTubeViews } from '@/lib/youtube-views';
 import { safeFetchYouTube } from '@/lib/youtube-fetch';
+import { checkApiRateLimit, parseBoundedInt, sanitizeSearchQuery } from '@/lib/api-security';
 
 // Scrape YouTube HTML search for live streams & live replays for a channel
 async function searchLiveReplaysViaHTML(query: string, limit = 20) {
@@ -108,9 +109,13 @@ async function searchLiveReplaysViaHTML(query: string, limit = 20) {
 }
 
 export async function GET(req: NextRequest) {
+  const rate = checkApiRateLimit(req.headers, 'youtube-live', 60, 60_000);
+  if (!rate.allowed) {
+    return NextResponse.json({ error: 'Too many requests', results: [] }, { status: 429, headers: rate.headers });
+  }
   const { searchParams } = new URL(req.url);
-  const channel = searchParams.get('channel') || searchParams.get('q') || '';
-  const limit = parseInt(searchParams.get('limit') || '20', 10);
+  const channel = sanitizeSearchQuery(searchParams.get('channel') || searchParams.get('q') || '', 120);
+  const limit = parseBoundedInt(searchParams.get('limit'), 20, 1, 40);
 
   if (!channel.trim()) {
     return NextResponse.json({ results: [] });

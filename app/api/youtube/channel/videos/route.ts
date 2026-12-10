@@ -1,12 +1,19 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { fetchChannelVideosViaInnerTube } from '@/lib/youtube-innertube';
-import { sanitizeSearchQuery } from '@/lib/api-security';
+import { checkApiRateLimit, sanitizeSearchQuery } from '@/lib/api-security';
 
 export const dynamic = 'force-dynamic';
 
 const ALLOWED_TABS = new Set(['videos', 'shorts', 'live']);
 
 export async function GET(request: NextRequest) {
+  const rate = checkApiRateLimit(request.headers, 'youtube-channel-videos', 90, 60_000);
+  if (!rate.allowed) {
+    return NextResponse.json(
+      { error: 'Too many requests', videos: [], continuation: null },
+      { status: 429, headers: rate.headers }
+    );
+  }
   const { searchParams } = new URL(request.url);
   const channelId = sanitizeSearchQuery(searchParams.get('channelId') || '', 64);
   const handle = sanitizeSearchQuery(searchParams.get('handle') || '', 80);

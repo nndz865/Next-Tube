@@ -3,7 +3,7 @@ import YouTube from 'youtube-sr';
 import { searchShortsViaInnerTube, searchViaInnerTube } from '@/lib/youtube-innertube';
 import { INITIAL_SHORTS } from '@/data/shorts';
 import { BoundedTTLCache } from '@/lib/lru-cache';
-import { sanitizeSearchQuery } from '@/lib/api-security';
+import { checkApiRateLimit, sanitizeSearchQuery } from '@/lib/api-security';
 
 export const dynamic = 'force-dynamic';
 
@@ -44,6 +44,13 @@ const LIVE_SHORTS_TOPIC_POOLS: { target: string; label: string }[] = [
 ];
 
 export async function GET(req: NextRequest) {
+  const rate = checkApiRateLimit(req.headers, 'youtube-shorts', 80, 60_000);
+  if (!rate.allowed) {
+    return NextResponse.json(
+      { error: 'Too many requests', results: [] },
+      { status: 429, headers: rate.headers }
+    );
+  }
   const { searchParams } = new URL(req.url);
   const qParam = sanitizeSearchQuery(searchParams.get('q') || '', 120);
   const isFresh = searchParams.get('fresh') === '1';

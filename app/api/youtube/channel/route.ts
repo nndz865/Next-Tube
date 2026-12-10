@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { INITIAL_CHANNELS } from '@/data/channels';
 import { parseYouTubeViews } from '@/lib/youtube-views';
 import { safeFetchYouTube } from '@/lib/youtube-fetch';
-import { buildSafeYouTubeChannelUrl, sanitizeSearchQuery } from '@/lib/api-security';
+import { buildSafeYouTubeChannelUrl, checkApiRateLimit, sanitizeSearchQuery } from '@/lib/api-security';
 
 export const dynamic = 'force-dynamic';
 
@@ -21,6 +21,10 @@ interface ChannelInfoResponse {
 }
 
 export async function GET(request: NextRequest) {
+  const rate = checkApiRateLimit(request.headers, 'youtube-channel', 80, 60_000);
+  if (!rate.allowed) {
+    return NextResponse.json({ error: 'Too many requests' }, { status: 429, headers: rate.headers });
+  }
   const { searchParams } = new URL(request.url);
   const query = sanitizeSearchQuery(
     searchParams.get('q') ||

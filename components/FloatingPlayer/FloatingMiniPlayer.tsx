@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useApp } from '@/context/AppContext';
 import {
   Play,
@@ -15,7 +15,10 @@ import {
   PictureInPicture2,
   Minimize2,
   SkipForward,
+  ListMusic,
+  Trash2,
 } from 'lucide-react';
+import { Video } from '@/types';
 import { useDeArrow } from '@/hooks/useDeArrow';
 
 type CornerPosition = 'bottom-right' | 'bottom-left' | 'top-right';
@@ -42,8 +45,13 @@ export const FloatingMiniPlayer: React.FC = () => {
     playerCommand,
     playbackPreferences,
     updateWatchProgress,
+    videos,
+    savedVideosMap,
+    playVideoById,
     queueVideoIds,
     consumeNextInQueue,
+    removeFromQueue,
+    clearQueue,
   } = useApp();
 
   const { title: displayTitle } = useDeArrow(activeVideo);
@@ -51,10 +59,19 @@ export const FloatingMiniPlayer: React.FC = () => {
   const [isHovered, setIsHovered] = useState(false);
   const [isMuted, setIsMuted] = useState(playbackPreferences.startMuted);
   const [isExpandedSize, setIsExpandedSize] = useState(false);
+  const [isQueueOpen, setIsQueueOpen] = useState(false);
   const [corner, setCorner] = useState<CornerPosition>('bottom-right');
   const [supportsDocPiP] = useState(
     () => typeof window !== 'undefined' && 'documentPictureInPicture' in window
   );
+
+  const queuedVideos = useMemo(() => {
+    const byId = new Map<string, Video>();
+    for (const v of videos) byId.set(v.id, v);
+    return queueVideoIds
+      .map((id) => savedVideosMap[id] || byId.get(id))
+      .filter((v): v is Video => Boolean(v));
+  }, [queueVideoIds, savedVideosMap, videos]);
 
   // Capture initial start seconds once on mount so iframe src stays static and never reloads on play/pause
   const [initialStartSec] = useState<number>(() => Math.max(0, Math.floor(playerCurrentTime || 0)));
@@ -212,14 +229,14 @@ export const FloatingMiniPlayer: React.FC = () => {
       id="floating-miniplayer-container"
       className={`fixed ${CORNER_CLASSES[corner]} z-40 ${
         isExpandedSize ? 'w-72 sm:w-96 md:w-[28rem]' : 'w-56 sm:w-72 md:w-80'
-      } aspect-video rounded-[var(--radius-card)] overflow-hidden shadow-2xl bg-black border border-[var(--border-default)] transition-all duration-200 group select-none`}
+      } flex flex-col rounded-[var(--radius-card)] overflow-hidden shadow-2xl bg-black border border-[var(--border-default)] transition-all duration-200 group select-none`}
       onMouseEnter={() => setIsHovered(true)}
       onMouseLeave={() => setIsHovered(false)}
       role="region"
       aria-label="Floating video player"
     >
       <div
-        className="w-full h-full relative cursor-pointer"
+        className="w-full aspect-video relative cursor-pointer"
         onClick={restoreWatchPage}
         title="Click to return to Watch page"
       >
@@ -286,18 +303,36 @@ export const FloatingMiniPlayer: React.FC = () => {
               <RotateCw className="w-3 h-3" />
             </button>
 
-            {/* Next in Queue (when queue has upcoming videos) */}
+            {/* Next in Queue + Queue Drawer Toggle (synchronized with WatchPage Up Next Queue) */}
             {queueVideoIds.length > 0 && (
-              <button
-                id="floating-player-next-queue-btn"
-                type="button"
-                onClick={() => consumeNextInQueue()}
-                aria-label={`Play next in queue (${queueVideoIds.length} queued)`}
-                title={`Play next in queue (${queueVideoIds.length})`}
-                className="w-7 h-7 rounded-full bg-black/75 hover:bg-black/95 backdrop-blur-md text-white flex items-center justify-center border border-white/20 cursor-pointer"
-              >
-                <SkipForward className="w-3.5 h-3.5" />
-              </button>
+              <>
+                <button
+                  id="floating-player-next-queue-btn"
+                  type="button"
+                  onClick={() => consumeNextInQueue()}
+                  aria-label={`Play next in queue (${queueVideoIds.length} queued)`}
+                  title={`Play next in queue (${queueVideoIds.length})`}
+                  className="w-7 h-7 rounded-full bg-black/75 hover:bg-black/95 backdrop-blur-md text-white flex items-center justify-center border border-white/20 cursor-pointer"
+                >
+                  <SkipForward className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  id="floating-player-queue-toggle-btn"
+                  type="button"
+                  onClick={() => setIsQueueOpen((prev) => !prev)}
+                  aria-label={`Toggle Up Next queue (${queueVideoIds.length})`}
+                  aria-expanded={isQueueOpen}
+                  title={`Up Next Queue (${queueVideoIds.length})`}
+                  className={`h-7 px-2 rounded-full backdrop-blur-md text-white flex items-center gap-1 border text-[10px] font-bold cursor-pointer ${
+                    isQueueOpen
+                      ? 'accent-bg border-white/30'
+                      : 'bg-black/75 hover:bg-black/95 border-white/20'
+                  }`}
+                >
+                  <ListMusic className="w-3 h-3" />
+                  <span>{queueVideoIds.length}</span>
+                </button>
+              </>
             )}
 
             {/* Mute / Unmute */}
@@ -396,6 +431,73 @@ export const FloatingMiniPlayer: React.FC = () => {
           </div>
         )}
       </div>
+
+      {/* Synchronized Mini Up Next Queue Drawer */}
+      {isQueueOpen && queuedVideos.length > 0 && (
+        <div
+          id="floating-miniplayer-queue-panel"
+          className="bg-[var(--bg-main)] border-t border-[var(--border-default)] max-h-48 overflow-y-auto overscroll-y-contain"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="flex items-center justify-between px-2.5 py-1.5 border-b border-[var(--border-subtle)] bg-[var(--bg-secondary)]">
+            <span className="text-[11px] font-bold text-[var(--text-primary)] flex items-center gap-1.5">
+              <ListMusic className="w-3 h-3 accent-text" />
+              <span>Up Next ({queuedVideos.length})</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                clearQueue();
+                setIsQueueOpen(false);
+              }}
+              className="text-[10px] font-semibold text-red-500 hover:underline cursor-pointer"
+            >
+              Clear
+            </button>
+          </div>
+          <div className="divide-y divide-[var(--border-subtle)]">
+            {queuedVideos.map((qv) => (
+              <div
+                key={`mini-q-${qv.id}`}
+                className="flex items-center gap-2 px-2.5 py-1.5 hover:bg-[var(--bg-hover)] transition-colors"
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    removeFromQueue(qv.id);
+                    playVideoById(qv.id, qv);
+                  }}
+                  className="flex-1 min-w-0 text-left flex items-center gap-2 cursor-pointer"
+                >
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={qv.thumbnailUrl}
+                    alt={qv.title}
+                    className="w-11 aspect-video rounded object-cover bg-black shrink-0"
+                    referrerPolicy="no-referrer"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[11px] font-semibold text-[var(--text-primary)] truncate">
+                      {qv.title}
+                    </p>
+                    <p className="text-[10px] text-[var(--text-secondary)] truncate">
+                      {qv.channelTitle}
+                    </p>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => removeFromQueue(qv.id)}
+                  aria-label={`Remove ${qv.title} from queue`}
+                  className="p-1 rounded text-gray-400 hover:text-red-500 cursor-pointer shrink-0"
+                >
+                  <Trash2 className="w-3 h-3" />
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 };

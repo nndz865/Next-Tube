@@ -2,11 +2,20 @@ import { NextRequest, NextResponse } from 'next/server';
 import YouTube from 'youtube-sr';
 import { parseYouTubeViews } from '@/lib/youtube-views';
 import { safeFetchYouTube } from '@/lib/youtube-fetch';
-import { searchViaInnerTube, searchViaInvidious } from '@/lib/youtube-innertube';
+import {
+  encodeYouTubeSearchSp,
+  searchViaInnerTube,
+  searchViaInvidious,
+  YouTubeSearchFilters,
+} from '@/lib/youtube-innertube';
 import { INITIAL_VIDEOS } from '@/data/videos';
 import { Video } from '@/types';
 import { BoundedTTLCache } from '@/lib/lru-cache';
-import { parseBoundedInt, sanitizeSearchQuery } from '@/lib/api-security';
+import {
+  checkApiRateLimit,
+  parseBoundedInt,
+  sanitizeSearchQuery,
+} from '@/lib/api-security';
 
 // Helper to extract YouTube video ID if user searched a URL directly
 function extractYouTubeVideoId(input: string): string | null {
@@ -37,9 +46,10 @@ function extractYouTubeVideoId(input: string): string | null {
 const searchCache = new BoundedTTLCache<any[]>(200, 5 * 60 * 1000);
 
 // HTML scraper parser to extract full ytInitialData search results
-async function searchViaYouTubeHTML(query: string, limit = 40) {
+async function searchViaYouTubeHTML(query: string, limit = 40, spToken?: string) {
   try {
-    const searchUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}&sp=EgIQAQ%253D%253D`;
+    const spParam = encodeURIComponent(spToken || 'EgIQAQ==');
+    const searchUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}&sp=${spParam}`;
     const html = await safeFetchYouTube(searchUrl, 2, 4500);
     if (!html) return [];
 
@@ -189,13 +199,40 @@ function searchCuratedVideos(query: string): Video[] {
   });
 }
 
+const VALID_UPLOAD_DATES = new Set(['any', 'hour', 'today', 'week', 'month', 'year']);
+const VALID_DURATIONS = new Set(['any', 'short', 'medium', 'long']);
+const VALID_TYPES = new Set(['any', 'video', 'shorts', 'live']);
+const VALID_SORTS = new Set(['relevance', 'date', 'views', 'rating']);
+
 export async function GET(req: NextRequest) {
+  const rate = checkApiRateLimit(req.headers, 'youtube-search', 80, 60_000);
+  if (!rate.allowed) {
+    return NextResponse.json(
+      { error: 'Too many search requests. Please try again shortly.', results: [] },
+      { status: 429, headers: rate.headers }
+    );
+  }
+
   const { searchParams } = new URL(req.url);
   const cleanQuery = sanitizeSearchQuery(searchParams.get('q'), 200);
   const limit = parseBoundedInt(searchParams.get('limit'), 30, 1, 50);
 
+  const rawUploadDate = searchParams.get('uploadDate') || 'any';
+  const rawDuration = searchParams.get('duration') || 'any';
+  const rawType = searchParams.get('type') || 'any';
+  const rawSort = searchParams.get('sort') || 'relevance';
+
+  const filters: YouTubeSearchFilters = {
+    uploadDate: (VALID_UPLOAD_DATES.has(rawUploadDate) ? rawUploadDate : 'any') as YouTubeSearchFilters['uploadDate'],
+    duration: (VALID_DURATIONS.has(rawDuration) ? rawDuration : 'any') as YouTubeSearchFilters['duration'],
+    type: (VALID_TYPES.has(rawType) ? rawType : 'any') as YouTubeSearchFilters['type'],
+    sort: (VALID_SORTS.has(rawSort) ? rawSort : 'relevance') as YouTubeSearchFilters['sort'],
+  };
+  const spToken = encodeYouTubeSearchSp(filters);
+  const hasActiveServerFilter = Boolean(spToken);
+
   if (!cleanQuery) {
-    return NextResponse.json({ results: [] });
+    return NextResponse.json({ results: [] }, { headers: rate.headers });
   }
 
   // 1. Direct YouTube link or video ID detection
@@ -244,13 +281,14 @@ export async function GET(req: NextRequest) {
   }
 
   // Check L1 Bounded LRU Cache (TTL: 5 minutes)
-  const cacheKey = `${cleanQuery.toLowerCase()}::${limit}`;
+  const cacheKey = `${cleanQuery.toLowerCase()}::${limit}::${spToken || 'default'}`;
   const cached = searchCache.get(cacheKey);
   if (cached && cached.length >= 6) {
     return NextResponse.json(
-      { results: cached, count: cached.length, cached: true },
+      { results: cached, count: cached.length, cached: true, filters },
       {
         headers: {
+          ...rate.headers,
           'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=86400',
         },
       }
@@ -262,10 +300,15 @@ export async function GET(req: NextRequest) {
   const seenIds = new Set<string>();
 
   try {
-    // Launch Tier 1 (InnerTube API) and Tier 2 (HTML scraper) simultaneously
+    // Launch Tier 1 (InnerTube API) and Tier 2 (HTML scraper) simultaneously with native sp filters
+    const htmlQuery =
+      filters.type === 'shorts' && !/#?shorts\b/i.test(cleanQuery)
+        ? `${cleanQuery} #shorts`
+        : cleanQuery;
+
     const [innerTubeRes, htmlRes] = await Promise.allSettled([
-      searchViaInnerTube(cleanQuery, limit),
-      searchViaYouTubeHTML(cleanQuery, limit),
+      searchViaInnerTube(cleanQuery, limit, 'Hasil Pencarian', hasActiveServerFilter ? filters : undefined),
+      searchViaYouTubeHTML(htmlQuery, limit, spToken),
     ]);
 
     if (innerTubeRes.status === 'fulfilled' && Array.isArray(innerTubeRes.value)) {
@@ -363,9 +406,11 @@ export async function GET(req: NextRequest) {
     {
       results: combinedResults,
       count: combinedResults.length,
+      filters,
     },
     {
       headers: {
+        ...rate.headers,
         'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=86400',
       },
     }

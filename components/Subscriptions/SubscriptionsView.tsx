@@ -1,11 +1,13 @@
 'use client';
 
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import {
   Tv,
   CheckCircle2,
   Compass,
   ExternalLink,
+  RefreshCw,
+  Clock,
 } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
 import { VideoCard } from '@/components/Feed/VideoCard';
@@ -46,6 +48,18 @@ export const SubscriptionsView: React.FC = () => {
   const [selectedChannelFilter, setSelectedChannelFilter] = useState<string | null>(null);
   const [dynamicChannelVideos, setDynamicChannelVideos] = useState<Video[]>([]);
   const [isLoadingDynamic, setIsLoadingDynamic] = useState<boolean>(false);
+  const [syncedAllVideos, setSyncedAllVideos] = useState<Video[]>([]);
+  const [isSyncingAll, setIsSyncingAll] = useState<boolean>(false);
+  const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(() => {
+    if (typeof window === 'undefined') return null;
+    try {
+      const saved = window.localStorage.getItem('nexttube_subs_last_synced');
+      const parsed = saved ? Number(saved) : NaN;
+      return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+    } catch {
+      return null;
+    }
+  });
 
   // Subscribed channels list with robust fallback resolution
   const subscribedChannels = useMemo(() => {
@@ -88,7 +102,57 @@ export const SubscriptionsView: React.FC = () => {
     );
   }, [channels, selectedChannelFilter]);
 
-  // Automatically fetch real YouTube videos when a specific channel is selected
+  // Manual on-demand sync of latest uploads from all subscribed channels
+  const handleSyncAllSubscriptions = useCallback(async () => {
+    if (isSyncingAll || subscribedChannels.length === 0) return;
+    setIsSyncingAll(true);
+    try {
+      const targetChannels = subscribedChannels.slice(0, 8);
+      const responses = await Promise.allSettled(
+        targetChannels.map(async (ch) => {
+          const params = new URLSearchParams({ tab: 'videos' });
+          if (ch.id && ch.id.startsWith('UC') && ch.id.length === 24) {
+            params.set('channelId', ch.id);
+          }
+          if (ch.handle) params.set('handle', ch.handle);
+          if (ch.title) params.set('title', ch.title);
+          if (ch.avatar) params.set('avatar', ch.avatar);
+
+          const res = await fetch(`/api/youtube/channel/videos?${params.toString()}`);
+          if (!res.ok) return [] as Video[];
+          const data = await res.json();
+          return Array.isArray(data.videos) ? (data.videos as Video[]).slice(0, 4) : [];
+        })
+      );
+
+      const seen = new Set<string>();
+      const merged: Video[] = [];
+      for (const r of responses) {
+        if (r.status === 'fulfilled') {
+          for (const v of r.value) {
+            const key = v.youtubeId || v.id;
+            if (!seen.has(key)) {
+              seen.add(key);
+              merged.push(v);
+            }
+          }
+        }
+      }
+
+      if (merged.length > 0) {
+        setSyncedAllVideos(merged);
+      }
+      const now = Date.now();
+      setLastSyncedAt(now);
+      try {
+        window.localStorage.setItem('nexttube_subs_last_synced', String(now));
+      } catch {}
+    } finally {
+      setIsSyncingAll(false);
+    }
+  }, [isSyncingAll, subscribedChannels]);
+
+  // Automatically fetch real YouTube uploads when a specific channel is selected
   useEffect(() => {
     let isCancelled = false;
 
@@ -97,6 +161,23 @@ export const SubscriptionsView: React.FC = () => {
     const fetchVideosForChannel = async () => {
       try {
         setIsLoadingDynamic(true);
+        const params = new URLSearchParams({ tab: 'videos' });
+        if (selectedChannelObj.id && selectedChannelObj.id.startsWith('UC') && selectedChannelObj.id.length === 24) {
+          params.set('channelId', selectedChannelObj.id);
+        }
+        if (selectedChannelObj.handle) params.set('handle', selectedChannelObj.handle);
+        if (selectedChannelObj.title) params.set('title', selectedChannelObj.title);
+        if (selectedChannelObj.avatar) params.set('avatar', selectedChannelObj.avatar);
+
+        const chRes = await fetch(`/api/youtube/channel/videos?${params.toString()}`);
+        if (chRes.ok) {
+          const chData = await chRes.json();
+          if (Array.isArray(chData.videos) && chData.videos.length > 0 && !isCancelled) {
+            setDynamicChannelVideos(chData.videos);
+            return;
+          }
+        }
+
         const res = await fetch(
           `/api/youtube/search?q=${encodeURIComponent(selectedChannelObj.title)}&limit=16`
         );
@@ -133,6 +214,16 @@ export const SubscriptionsView: React.FC = () => {
   const subscriptionVideos = useMemo(() => {
     if (selectedChannelObj && dynamicChannelVideos.length > 0) {
       return dynamicChannelVideos;
+    }
+
+    if (!selectedChannelFilter && syncedAllVideos.length > 0) {
+      let synced = [...syncedAllVideos];
+      if (activeFilter === 'today') {
+        synced = synced.slice(0, 10);
+      } else if (activeFilter === 'unwatched') {
+        synced = synced.slice(0, 16);
+      }
+      return synced;
     }
 
     let list = videos.filter((v) => {
@@ -176,6 +267,7 @@ export const SubscriptionsView: React.FC = () => {
     selectedChannelFilter,
     selectedChannelObj,
     dynamicChannelVideos,
+    syncedAllVideos,
     activeFilter,
   ]);
 
@@ -203,12 +295,34 @@ export const SubscriptionsView: React.FC = () => {
           </div>
         </div>
 
-        {/* Quick count pill */}
+        {/* Manual Sync Subscriptions + Last Synced Timestamp */}
         {subscribedChannels.length > 0 && (
-          <div className="flex items-center gap-2">
-            <span className="text-xs font-semibold px-3 py-1.5 rounded-xl bg-gray-100 dark:bg-[#202020] text-gray-700 dark:text-gray-300">
-              {subscribedChannels.length} Saluran Diikuti
-            </span>
+          <div className="flex items-center gap-2 flex-wrap">
+            {lastSyncedAt && (
+              <span
+                id="subs-last-synced-badge"
+                className="inline-flex items-center gap-1 text-[11px] font-medium px-2.5 py-1.5 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-default)] text-gray-500 dark:text-gray-400"
+              >
+                <Clock className="w-3 h-3" />
+                <span>
+                  Disinkronkan{' '}
+                  {new Date(lastSyncedAt).toLocaleTimeString([], {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  })}
+                </span>
+              </span>
+            )}
+            <button
+              id="subs-refresh-sync-btn"
+              type="button"
+              disabled={isSyncingAll}
+              onClick={handleSyncAllSubscriptions}
+              className="inline-flex items-center gap-1.5 text-xs font-semibold px-3.5 py-1.5 rounded-xl accent-bg text-white shadow-xs transition-opacity disabled:opacity-60 cursor-pointer"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isSyncingAll ? 'animate-spin' : ''}`} />
+              <span>{isSyncingAll ? 'Menyinkronkan...' : 'Sync Upload Terbaru'}</span>
+            </button>
           </div>
         )}
       </div>
