@@ -30,6 +30,8 @@ import {
   X,
   RefreshCw,
   Users,
+  Lock,
+  Unlock,
 } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
 import {
@@ -49,6 +51,12 @@ import {
   BackupValidationResult,
   validateAndParseBackup,
 } from '@/lib/backup';
+import {
+  decryptBackupPayload,
+  encryptBackupPayload,
+  EncryptedBackupEnvelope,
+  isEncryptedBackupPayload,
+} from '@/lib/crypto-backup';
 import {
   parseExternalSubscriptions,
   SubscriptionImportFormat,
@@ -129,10 +137,17 @@ export const LibraryView: React.FC = () => {
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [watchedFilter, setWatchedFilter] = useState<WatchedFilter>('all');
 
-  // Tools state (duplicates, backup/restore, storage)
+  // Tools state (duplicates, backup/restore, encrypted backup, storage)
   const [toolNotice, setToolNotice] = useState<string | null>(null);
   const [importPreview, setImportPreview] = useState<BackupValidationResult | null>(null);
   const [importMode, setImportMode] = useState<'merge' | 'replace'>('merge');
+  const [useEncryptedExport, setUseEncryptedExport] = useState(false);
+  const [exportPassphrase, setExportPassphrase] = useState('');
+  const [isExportingEncrypted, setIsExportingEncrypted] = useState(false);
+  const [pendingEncryptedBackup, setPendingEncryptedBackup] = useState<EncryptedBackupEnvelope | null>(null);
+  const [importPassphrase, setImportPassphrase] = useState('');
+  const [decryptError, setDecryptError] = useState<string | null>(null);
+  const [isDecrypting, setIsDecrypting] = useState(false);
   const [subImportPreview, setSubImportPreview] = useState<SubscriptionImportResult | null>(null);
   const [storageReport, setStorageReport] = useState<StorageEstimateReport | null>(null);
   const [isLoadingStorage, setIsLoadingStorage] = useState(false);
@@ -283,13 +298,43 @@ export const LibraryView: React.FC = () => {
     setShowNewPlaylist(false);
   };
 
-  const handleExportJson = () => {
+  const handleExportJson = async () => {
     const payload = exportFullBackup();
-    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const rawJson = JSON.stringify(payload, null, 2);
+    const dateStamp = new Date().toISOString().slice(0, 10);
+
+    if (useEncryptedExport) {
+      if (exportPassphrase.trim().length < 4) {
+        flashNotice('Enter a passphrase of at least 4 characters for encrypted backup.');
+        return;
+      }
+      setIsExportingEncrypted(true);
+      try {
+        const envelope = await encryptBackupPayload(rawJson, exportPassphrase);
+        const blob = new Blob([JSON.stringify(envelope, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `nexttube_backup_${dateStamp}.enc.json`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+        setExportPassphrase('');
+        flashNotice('AES-256-GCM encrypted backup exported locally.');
+      } catch (err) {
+        flashNotice(err instanceof Error ? err.message : 'Encryption failed.');
+      } finally {
+        setIsExportingEncrypted(false);
+      }
+      return;
+    }
+
+    const blob = new Blob([rawJson], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `nexttube_backup_${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `nexttube_backup_${dateStamp}.json`;
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -303,6 +348,19 @@ export const LibraryView: React.FC = () => {
     const reader = new FileReader();
     reader.onload = () => {
       const text = typeof reader.result === 'string' ? reader.result : '';
+      setDecryptError(null);
+      setPendingEncryptedBackup(null);
+      setImportPassphrase('');
+      try {
+        const parsed = JSON.parse(text);
+        if (isEncryptedBackupPayload(parsed)) {
+          setImportPreview(null);
+          setPendingEncryptedBackup(parsed);
+          return;
+        }
+      } catch {
+        // Fall through to standard validator for clean error reporting
+      }
       const validation = validateAndParseBackup(text);
       setImportPreview(validation);
     };
@@ -311,6 +369,26 @@ export const LibraryView: React.FC = () => {
     };
     reader.readAsText(file);
     e.target.value = '';
+  };
+
+  const handleDecryptPendingBackup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pendingEncryptedBackup) return;
+    setIsDecrypting(true);
+    setDecryptError(null);
+    try {
+      const plaintext = await decryptBackupPayload(pendingEncryptedBackup, importPassphrase);
+      const validation = validateAndParseBackup(plaintext);
+      setImportPreview(validation);
+      if (validation.ok) {
+        setPendingEncryptedBackup(null);
+        setImportPassphrase('');
+      }
+    } catch (err) {
+      setDecryptError(err instanceof Error ? err.message : 'Decryption failed.');
+    } finally {
+      setIsDecrypting(false);
+    }
   };
 
   const handleConfirmImport = () => {
@@ -1098,14 +1176,53 @@ export const LibraryView: React.FC = () => {
               </p>
             </div>
 
+            {/* Optional Client-Side AES-256-GCM Encryption */}
+            <div className="p-3 rounded-xl bg-[var(--bg-main)] border border-[var(--border-default)] space-y-2.5">
+              <label className="inline-flex items-center gap-2 text-xs font-semibold text-gray-800 dark:text-gray-200 cursor-pointer">
+                <input
+                  id="library-encrypt-backup-checkbox"
+                  type="checkbox"
+                  checked={useEncryptedExport}
+                  onChange={(e) => setUseEncryptedExport(e.target.checked)}
+                  className="rounded"
+                />
+                <Lock className="w-3.5 h-3.5 accent-text" />
+                <span>Protect exported backup with passphrase (AES-256-GCM, 100% client-side)</span>
+              </label>
+
+              {useEncryptedExport && (
+                <input
+                  id="library-export-passphrase-input"
+                  type="password"
+                  value={exportPassphrase}
+                  onChange={(e) => setExportPassphrase(e.target.value)}
+                  placeholder="Enter passphrase (min. 4 characters)..."
+                  autoComplete="new-password"
+                  className="w-full max-w-sm px-3 py-1.5 text-xs rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] text-gray-900 dark:text-white placeholder-gray-400 focus:outline-none focus:border-[var(--accent)]"
+                />
+              )}
+            </div>
+
             <div className="flex flex-wrap items-center gap-3">
               <button
+                id="library-export-backup-btn"
                 type="button"
+                disabled={isExportingEncrypted}
                 onClick={handleExportJson}
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold text-white accent-bg cursor-pointer"
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold text-white accent-bg disabled:opacity-60 cursor-pointer"
               >
-                <Download className="w-3.5 h-3.5" />
-                <span>Export Full Backup (.json)</span>
+                {useEncryptedExport ? (
+                  <Lock className="w-3.5 h-3.5" />
+                ) : (
+                  <Download className="w-3.5 h-3.5" />
+                )}
+                <span>
+                  {isExportingEncrypted
+                    ? 'Encrypting...'
+                    : useEncryptedExport
+                    ? 'Export Encrypted Backup (.enc.json)'
+                    : 'Export Full Backup (.json)'}
+                </span>
               </button>
 
               <label className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold bg-[var(--bg-main)] border border-[var(--border-default)] text-gray-800 dark:text-gray-200 hover:bg-[var(--bg-hover)] cursor-pointer">
@@ -1119,6 +1236,55 @@ export const LibraryView: React.FC = () => {
                 />
               </label>
             </div>
+
+            {/* Passphrase Prompt for Encrypted Backup Import */}
+            {pendingEncryptedBackup && (
+              <form
+                onSubmit={handleDecryptPendingBackup}
+                className="p-4 rounded-xl border border-amber-500/40 bg-[var(--bg-main)] space-y-2.5 text-xs"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <p className="font-bold text-gray-900 dark:text-white flex items-center gap-1.5">
+                    <Unlock className="w-4 h-4 text-amber-500" />
+                    <span>Encrypted NextTube Backup Detected (AES-256-GCM)</span>
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPendingEncryptedBackup(null);
+                      setImportPassphrase('');
+                      setDecryptError(null);
+                    }}
+                    className="text-gray-400 hover:text-gray-700 dark:hover:text-white cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    id="library-import-passphrase-input"
+                    type="password"
+                    value={importPassphrase}
+                    onChange={(e) => setImportPassphrase(e.target.value)}
+                    placeholder="Enter backup passphrase to unlock..."
+                    className="flex-1 min-w-[200px] px-3 py-1.5 text-xs rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] text-gray-900 dark:text-white focus:outline-none focus:border-[var(--accent)]"
+                  />
+                  <button
+                    type="submit"
+                    disabled={isDecrypting || !importPassphrase.trim()}
+                    className="px-4 py-1.5 rounded-lg text-xs font-semibold text-white accent-bg disabled:opacity-50 cursor-pointer"
+                  >
+                    {isDecrypting ? 'Unlocking...' : 'Decrypt & Preview'}
+                  </button>
+                </div>
+                {decryptError && (
+                  <p className="text-red-500 font-medium flex items-center gap-1">
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                    <span>{decryptError}</span>
+                  </p>
+                )}
+              </form>
+            )}
 
             {importPreview && (
               <div

@@ -50,9 +50,17 @@ import { ProfileProvider, useProfile } from './ProfileContext';
 export type PlayerCommandType =
   | 'toggle-play'
   | 'seek-delta'
+  | 'seek-to'
   | 'toggle-mute'
   | 'set-rate'
   | 'toggle-fullscreen';
+
+export interface SearchFilterParams {
+  uploadDate?: 'any' | 'hour' | 'today' | 'week' | 'month' | 'year';
+  duration?: 'any' | 'short' | 'medium' | 'long';
+  type?: 'any' | 'video' | 'shorts' | 'live';
+  sort?: 'relevance' | 'date' | 'views' | 'rating';
+}
 
 export interface PlayerCommand {
   type: PlayerCommandType;
@@ -86,7 +94,7 @@ interface AppContextType {
   playVideoById: (id: string, fallbackVideo?: Video) => void;
   playDirectYouTubeVideo: (youtubeIdOrUrl: string) => Promise<void>;
   addNewVideo: (video: Omit<Video, 'id' | 'views' | 'likes' | 'dislikes' | 'uploadedAt' | 'commentsCount'>) => void;
-  searchYouTube: (query: string) => Promise<Video[]>;
+  searchYouTube: (query: string, filters?: SearchFilterParams) => Promise<Video[]>;
 
   // Mini Floating PiP Player
   isMiniPlayerDismissed: boolean;
@@ -1224,7 +1232,8 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     } finally {
       setIsLoadingVideos(false);
     }
-  }, []);
+  },
+  []);
 
   // Load more recommendations for infinite scroll
   const loadMoreVideos = useCallback(async () => {
@@ -1273,14 +1282,29 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     };
   }, [fetchTrendingVideos]);
 
-  // Live YouTube search function
-  const searchYouTube = useCallback(async (query: string): Promise<Video[]> => {
-    if (!query.trim()) return [];
-    setIsLoadingVideos(true);
-    setFeedError(null);
+  // Live YouTube search function (supports server-backed uploadDate, duration, type, sort filters)
+  const searchYouTube = useCallback(
+    async (query: string, filters?: SearchFilterParams): Promise<Video[]> => {
+      if (!query.trim()) return [];
+      setIsLoadingVideos(true);
+      setFeedError(null);
 
-    try {
-      const res = await fetch(`/api/youtube/search?q=${encodeURIComponent(query.trim())}`);
+      try {
+        const params = new URLSearchParams({ q: query.trim() });
+        if (filters?.uploadDate && filters.uploadDate !== 'any') {
+          params.set('uploadDate', filters.uploadDate);
+        }
+        if (filters?.duration && filters.duration !== 'any') {
+          params.set('duration', filters.duration);
+        }
+        if (filters?.type && filters.type !== 'any') {
+          params.set('type', filters.type);
+        }
+        if (filters?.sort && filters.sort !== 'relevance') {
+          params.set('sort', filters.sort);
+        }
+
+        const res = await fetch(`/api/youtube/search?${params.toString()}`);
       if (!res.ok) throw new Error('Search service unavailable');
       const data = await res.json();
       const results: Video[] = Array.isArray(data.results) ? data.results : [];
@@ -1306,7 +1330,8 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     } finally {
       setIsLoadingVideos(false);
     }
-  }, []);
+  },
+  []);
 
   const retryCurrentFeed = useCallback(async () => {
     setFeedError(null);

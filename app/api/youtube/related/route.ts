@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import YouTube from 'youtube-sr';
 import { parseYouTubeViews } from '@/lib/youtube-views';
 import { safeFetchYouTube } from '@/lib/youtube-fetch';
+import { checkApiRateLimit, parseBoundedInt, sanitizeSearchQuery } from '@/lib/api-security';
 
 // Helper to clean and sanitize title for search queries
 function getSearchKeywords(title: string, channelTitle: string): string {
@@ -194,12 +195,16 @@ async function searchRelatedViaHTML(query: string, currentVideoId: string, limit
 }
 
 export async function GET(req: NextRequest) {
+  const rate = checkApiRateLimit(req.headers, 'youtube-related', 80, 60_000);
+  if (!rate.allowed) {
+    return NextResponse.json({ error: 'Too many requests', results: [] }, { status: 429, headers: rate.headers });
+  }
   const { searchParams } = new URL(req.url);
   const rawId = searchParams.get('videoId') || '';
   const videoId = rawId.replace(/^yt-/, '').trim();
-  const title = searchParams.get('title') || '';
-  const channelTitle = searchParams.get('channel') || '';
-  const limit = parseInt(searchParams.get('limit') || '18', 10);
+  const title = sanitizeSearchQuery(searchParams.get('title') || '', 200);
+  const channelTitle = sanitizeSearchQuery(searchParams.get('channel') || '', 120);
+  const limit = parseBoundedInt(searchParams.get('limit'), 18, 1, 40);
 
   // Strategy 1: Real-time YouTube watch page recommendation scraping
   if (videoId && !videoId.startsWith('v-')) {

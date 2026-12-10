@@ -1,7 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { sanitizeSearchQuery } from '@/lib/api-security';
+import { checkApiRateLimit, sanitizeSearchQuery } from '@/lib/api-security';
 
 export async function GET(req: NextRequest) {
+  const rate = checkApiRateLimit(req.headers, 'youtube-suggest', 120, 60_000);
+  if (!rate.allowed) {
+    return NextResponse.json({ suggestions: [] }, { status: 429, headers: rate.headers });
+  }
   const { searchParams } = new URL(req.url);
   const query = sanitizeSearchQuery(searchParams.get('q'), 120);
 

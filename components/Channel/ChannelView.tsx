@@ -21,6 +21,8 @@ import {
   Tv,
   Calendar,
   MessageSquare,
+  ListVideo,
+  Loader2,
 } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
 import { Video, Channel } from '@/types';
@@ -38,6 +40,7 @@ export const ChannelView: React.FC = () => {
     toggleSubscribe,
     playVideoById,
     openShortVideo,
+    addToQueue,
     setShareModalVideo,
     searchYouTube,
     updateChannelInState,
@@ -392,6 +395,103 @@ export const ChannelView: React.FC = () => {
   );
   const channelShortsContinuation =
     shortsState.key === channelFetchKey ? shortsState.continuation : null;
+
+  // Authentic Channel Playlists state (keyed by channelFetchKey)
+  const [playlistsState, setPlaylistsState] = useState<{
+    key: string;
+    items: {
+      playlistId: string;
+      title: string;
+      videoCount: number;
+      videoCountText: string;
+      thumbnailUrl: string;
+      firstVideoId?: string;
+      updatedText?: string;
+    }[];
+    continuation: string | null;
+    loadingMore: boolean;
+  }>({
+    key: '',
+    items: [],
+    continuation: null,
+    loadingMore: false,
+  });
+  const [loadingPlaylistId, setLoadingPlaylistId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (activeTab !== 'playlists') return;
+    if (playlistsState.key === channelFetchKey) return;
+    let cancelled = false;
+
+    const loadPlaylists = async () => {
+      try {
+        const params = new URLSearchParams();
+        if (baseChannelId && baseChannelId.startsWith('UC') && baseChannelId.length === 24) {
+          params.set('channelId', baseChannelId);
+        }
+        if (baseChannelHandle) params.set('handle', baseChannelHandle);
+        if (baseChannelTitle) params.set('title', baseChannelTitle);
+
+        const res = await fetch(`/api/youtube/channel/playlists?${params.toString()}`);
+        if (res.ok && !cancelled) {
+          const data = await res.json();
+          setPlaylistsState({
+            key: channelFetchKey,
+            items: Array.isArray(data.playlists) ? data.playlists : [],
+            continuation: typeof data.continuation === 'string' ? data.continuation : null,
+            loadingMore: false,
+          });
+          return;
+        }
+      } catch {}
+      if (!cancelled) {
+        setPlaylistsState({
+          key: channelFetchKey,
+          items: [],
+          continuation: null,
+          loadingMore: false,
+        });
+      }
+    };
+
+    loadPlaylists();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab, channelFetchKey, baseChannelId, baseChannelHandle, baseChannelTitle, playlistsState.key]);
+
+  const handlePlayChannelPlaylist = async (playlistId: string, fallbackFirstVideoId?: string) => {
+    if (loadingPlaylistId) return;
+    setLoadingPlaylistId(playlistId);
+    try {
+      const res = await fetch(
+        `/api/youtube/channel/playlists?playlistId=${encodeURIComponent(playlistId)}&limit=35`
+      );
+      if (res.ok) {
+        const data = await res.json();
+        const vids: Video[] = Array.isArray(data.videos) ? data.videos : [];
+        if (vids.length > 0) {
+          playVideoById(vids[0].id, vids[0]);
+          for (let i = 1; i < vids.length; i += 1) {
+            addToQueue(vids[i]);
+          }
+          return;
+        }
+      }
+      if (fallbackFirstVideoId) {
+        playVideoById(`yt-${fallbackFirstVideoId}`);
+      }
+    } catch {
+      if (fallbackFirstVideoId) {
+        playVideoById(`yt-${fallbackFirstVideoId}`);
+      }
+    } finally {
+      setLoadingPlaylistId(null);
+    }
+  };
+
+  const isLoadingPlaylists = activeTab === 'playlists' && playlistsState.key !== channelFetchKey;
+  const channelPlaylists = playlistsState.key === channelFetchKey ? playlistsState.items : [];
 
   // Fetch Live Streams and Live Replays for this specific channel
   useEffect(() => {
@@ -1210,44 +1310,83 @@ export const ChannelView: React.FC = () => {
             </div>
           )}
 
-          {/* TAB 5: PLAYLISTS */}
+          {/* TAB 5: PLAYLISTS (Authentic YouTube Channel Playlists) */}
           {activeTab === 'playlists' && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6">
-              {[
-                { title: 'Full Series & Masterclasses', count: 18, thumb: channelVideos[0]?.thumbnailUrl },
-                { title: 'Podcasts & Deep Talks', count: 12, thumb: channelVideos[1]?.thumbnailUrl },
-                { title: 'Quick Tips & Best Practices', count: 24, thumb: channelVideos[2]?.thumbnailUrl },
-                { title: 'Popular Highlights', count: 9, thumb: channelVideos[3]?.thumbnailUrl },
-              ].map((pl, idx) => (
-                <div
-                  key={idx}
-                  onClick={() => {
-                    if (channelVideos[idx]) {
-                      playVideoById(channelVideos[idx].id, channelVideos[idx]);
-                    }
-                  }}
-                  className="group cursor-pointer flex flex-col rounded-xl overflow-hidden bg-gray-50 dark:bg-[#181818] border border-gray-200 dark:border-[#272727] hover:shadow-md transition-all"
-                >
-                  <div className="relative aspect-video bg-black overflow-hidden">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src={pl.thumb || channel.avatar}
-                      alt={pl.title}
-                      className="w-full h-full object-cover group-hover:scale-105 transition-transform"
-                      referrerPolicy="no-referrer"
-                    />
-                    <div className="absolute inset-y-0 right-0 w-28 bg-black/80 backdrop-blur-xs flex flex-col items-center justify-center text-white p-2">
-                      <Layers className="w-5 h-5 mb-1" />
-                      <span className="text-xs font-bold">{pl.count}</span>
-                      <span className="text-[10px] uppercase tracking-wider text-gray-300">Videos</span>
+            <div className="space-y-4">
+              {isLoadingPlaylists ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6">
+                  {Array.from({ length: 8 }).map((_, idx) => (
+                    <div key={`pl-skel-${idx}`} className="animate-pulse space-y-2.5">
+                      <div className="aspect-video rounded-xl bg-gray-200 dark:bg-[#202020]" />
+                      <div className="h-4 bg-gray-200 dark:bg-[#202020] rounded w-4/5" />
+                      <div className="h-3 bg-gray-200 dark:bg-[#202020] rounded w-1/2" />
                     </div>
-                  </div>
-                  <div className="p-3">
-                    <h4 className="font-bold text-sm text-gray-900 dark:text-white line-clamp-1">{pl.title}</h4>
-                    <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">{channel.title} &bull; Playlist</p>
-                  </div>
+                  ))}
                 </div>
-              ))}
+              ) : channelPlaylists.length === 0 ? (
+                <div className="text-center py-16 text-gray-500 rounded-2xl border border-dashed border-gray-200 dark:border-[#272727] p-8">
+                  <div className="w-14 h-14 rounded-full bg-gray-100 dark:bg-[#222] flex items-center justify-center mx-auto mb-3 text-gray-500">
+                    <ListVideo className="w-7 h-7" />
+                  </div>
+                  <p className="text-base font-bold text-gray-900 dark:text-white">
+                    Belum ada playlist publik untuk &quot;{channel.title}&quot;
+                  </p>
+                  <p className="text-xs mt-1 text-gray-500 dark:text-gray-400">
+                    Channel ini belum mempublikasikan playlist atau playlist sedang tidak tersedia.
+                  </p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6">
+                  {channelPlaylists.map((pl) => {
+                    const isOpening = loadingPlaylistId === pl.playlistId;
+                    return (
+                      <div
+                        key={pl.playlistId}
+                        onClick={() => handlePlayChannelPlaylist(pl.playlistId, pl.firstVideoId)}
+                        className="cv-card group cursor-pointer flex flex-col rounded-xl overflow-hidden bg-gray-50 dark:bg-[#181818] border border-gray-200 dark:border-[#272727] hover:shadow-md active:scale-[0.985] transition-all"
+                      >
+                        <div className="relative aspect-video bg-black overflow-hidden">
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={pl.thumbnailUrl || channel.avatar}
+                            alt={pl.title}
+                            loading="lazy"
+                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                            referrerPolicy="no-referrer"
+                          />
+                          <div className="absolute inset-y-0 right-0 w-24 bg-black/80 backdrop-blur-xs flex flex-col items-center justify-center text-white p-2 text-center">
+                            {isOpening ? (
+                              <Loader2 className="w-5 h-5 animate-spin text-red-500 mb-1" />
+                            ) : (
+                              <Layers className="w-5 h-5 mb-1" />
+                            )}
+                            <span className="text-xs font-bold line-clamp-1">
+                              {pl.videoCount > 0 ? pl.videoCount : pl.videoCountText}
+                            </span>
+                            <span className="text-[10px] uppercase tracking-wider text-gray-300">
+                              {isOpening ? 'Memuat...' : 'Playlist'}
+                            </span>
+                          </div>
+                        </div>
+                        <div className="p-3 flex-1 flex flex-col justify-between">
+                          <h4
+                            className="font-bold text-sm text-gray-900 dark:text-white line-clamp-2 group-hover:text-[var(--accent)] transition-colors"
+                            title={pl.title}
+                          >
+                            {pl.title}
+                          </h4>
+                          <p className="text-xs text-gray-500 dark:text-gray-400 mt-1.5 flex items-center justify-between gap-2">
+                            <span className="truncate">{pl.updatedText || channel.title}</span>
+                            <span className="text-[11px] font-semibold accent-text shrink-0">
+                              Putar &amp; Antrekan
+                            </span>
+                          </p>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           )}
 

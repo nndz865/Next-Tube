@@ -64,6 +64,7 @@ export const VideoGrid: React.FC<VideoGridProps> = ({
     isLoadingVideos,
     playDirectYouTubeVideo,
     fetchTrendingVideos,
+    searchYouTube,
     loadMoreVideos,
     isFetchingMore,
     feedError,
@@ -80,6 +81,30 @@ export const VideoGrid: React.FC<VideoGridProps> = ({
   const [durationFilter, setDurationFilter] = useState<DurationFilter>('all');
   const [localFilterText, setLocalFilterText] = useState<string>('');
   const deferredLocalFilterText = useDeferredValue(localFilterText);
+
+  // Server-backed YouTube search filters (mapped to native YouTube `sp` protobuf parameters)
+  const [serverUploadDate, setServerUploadDate] = useState<'any' | 'hour' | 'today' | 'week' | 'month' | 'year'>('any');
+  const [serverType, setServerType] = useState<'any' | 'video' | 'shorts' | 'live'>('any');
+  const [serverSort, setServerSort] = useState<'relevance' | 'date' | 'views'>('relevance');
+
+  const applyServerSearchFilters = (next: {
+    uploadDate?: 'any' | 'hour' | 'today' | 'week' | 'month' | 'year';
+    type?: 'any' | 'video' | 'shorts' | 'live';
+    sort?: 'relevance' | 'date' | 'views';
+  }) => {
+    const uploadDate = next.uploadDate ?? serverUploadDate;
+    const type = next.type ?? serverType;
+    const sort = next.sort ?? serverSort;
+    setServerUploadDate(uploadDate);
+    setServerType(type);
+    setServerSort(sort);
+    if (searchQuery.trim()) {
+      void searchYouTube(searchQuery.trim(), { uploadDate, type, sort });
+    }
+  };
+
+  const hasActiveServerFilters =
+    serverUploadDate !== 'any' || serverType !== 'any' || serverSort !== 'relevance';
 
   const isCompact = personalization.density === 'compact';
   const gridColsClass = isCompact
@@ -422,6 +447,84 @@ export const VideoGrid: React.FC<VideoGridProps> = ({
               </button>
             )}
           </div>
+        </div>
+      )}
+
+      {/* Server-Backed YouTube Search Filters (Upload Date, Type, Native Sort) */}
+      {isSearchActive && (
+        <div
+          id="search-server-filters-bar"
+          className="flex flex-wrap items-center gap-2 mb-3 p-2.5 rounded-[var(--radius-card)] bg-[var(--bg-secondary)] border border-[var(--border-default)]"
+        >
+          <span className="inline-flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400 mr-1">
+            <Sparkles className="w-3.5 h-3.5 accent-text" />
+            <span>YouTube Filters</span>
+          </span>
+
+          <select
+            id="search-filter-upload-date"
+            value={serverUploadDate}
+            onChange={(e) =>
+              applyServerSearchFilters({
+                uploadDate: e.target.value as 'any' | 'hour' | 'today' | 'week' | 'month' | 'year',
+              })
+            }
+            aria-label="Filter by upload date"
+            className="px-2.5 py-1.5 text-xs rounded-lg bg-[var(--bg-main)] border border-[var(--border-default)] text-gray-800 dark:text-gray-200 focus:outline-none cursor-pointer"
+          >
+            <option value="any">Upload date: Any</option>
+            <option value="hour">Last hour</option>
+            <option value="today">Today</option>
+            <option value="week">This week</option>
+            <option value="month">This month</option>
+            <option value="year">This year</option>
+          </select>
+
+          <select
+            id="search-filter-type"
+            value={serverType}
+            onChange={(e) =>
+              applyServerSearchFilters({
+                type: e.target.value as 'any' | 'video' | 'shorts' | 'live',
+              })
+            }
+            aria-label="Filter by content type"
+            className="px-2.5 py-1.5 text-xs rounded-lg bg-[var(--bg-main)] border border-[var(--border-default)] text-gray-800 dark:text-gray-200 focus:outline-none cursor-pointer"
+          >
+            <option value="any">Type: All</option>
+            <option value="video">Videos only</option>
+            <option value="shorts">Shorts</option>
+            <option value="live">Live</option>
+          </select>
+
+          <select
+            id="search-filter-server-sort"
+            value={serverSort}
+            onChange={(e) =>
+              applyServerSearchFilters({
+                sort: e.target.value as 'relevance' | 'date' | 'views',
+              })
+            }
+            aria-label="YouTube search sort order"
+            className="px-2.5 py-1.5 text-xs rounded-lg bg-[var(--bg-main)] border border-[var(--border-default)] text-gray-800 dark:text-gray-200 focus:outline-none cursor-pointer"
+          >
+            <option value="relevance">Sort: Relevance</option>
+            <option value="date">Sort: Upload date</option>
+            <option value="views">Sort: View count</option>
+          </select>
+
+          {hasActiveServerFilters && (
+            <button
+              id="search-filter-reset-btn"
+              type="button"
+              onClick={() =>
+                applyServerSearchFilters({ uploadDate: 'any', type: 'any', sort: 'relevance' })
+              }
+              className="px-2.5 py-1.5 text-xs font-semibold rounded-lg text-red-600 dark:text-red-400 hover:bg-red-500/10 transition-colors cursor-pointer"
+            >
+              Reset filters
+            </button>
+          )}
         </div>
       )}
 

@@ -27,11 +27,28 @@ import { formatCompactViews } from '@/lib/youtube-views';
 import { BoundedTTLCache } from '@/lib/lru-cache';
 import {
   parseValidYouTubeVideoId,
+  parseValidYouTubePlaylistId,
   sanitizeSearchQuery,
   parseBoundedInt,
   buildSafeYouTubeChannelUrl,
   isSafeHttpUrl,
+  SlidingWindowRateLimiter,
 } from '@/lib/api-security';
+import {
+  extractVideoChapters,
+  parseTimestampToSeconds,
+  formatChapterTimestamp,
+} from '@/lib/chapters';
+import {
+  encryptBackupPayload,
+  decryptBackupPayload,
+  isEncryptedBackupPayload,
+} from '@/lib/crypto-backup';
+import {
+  encodeYouTubeSearchSp,
+  parseInnerTubeCommentsPayload,
+  parseInnerTubeChannelPlaylistsPayload,
+} from '@/lib/youtube-innertube';
 import { parseUrlState, buildAppUrl } from '@/lib/url-state';
 import {
   MAX_QUEUE_LENGTH,
@@ -652,4 +669,271 @@ test('Shorts scrubber player helpers format time, clamp seek bounds, and parse Y
   // Ignore unrelated or malformed messages
   assert.equal(parseYouTubeIframeMessage('not-json'), null);
   assert.equal(parseYouTubeIframeMessage(JSON.stringify({ event: 'other', info: {} })), null);
+});
+
+test('Video chapters parser extracts ordered timestamps, handles hh:mm:ss, and rejects single-timestamp text', () => {
+  assert.equal(parseTimestampToSeconds('0:00'), 0);
+  assert.equal(parseTimestampToSeconds('03:45'), 225);
+  assert.equal(parseTimestampToSeconds('1:02:10'), 3730);
+  assert.equal(parseTimestampToSeconds('99:99'), null);
+
+  assert.equal(formatChapterTimestamp(0), '0:00');
+  assert.equal(formatChapterTimestamp(225), '3:45');
+  assert.equal(formatChapterTimestamp(3730), '1:02:10');
+
+  const desc = [
+    'Full tutorial breakdown:',
+    '0:00 Intro & Setup',
+    '02:15 - Building the API',
+    'Demo Section (08:30)',
+    '1:05:00 Final Deployment',
+  ].join('\n');
+
+  const chapters = extractVideoChapters(desc);
+  assert.equal(chapters.length, 4);
+  assert.deepEqual(chapters[0], { title: 'Intro & Setup', startSeconds: 0, formattedTime: '0:00' });
+  assert.deepEqual(chapters[1], { title: 'Building the API', startSeconds: 135, formattedTime: '2:15' });
+  assert.deepEqual(chapters[2], { title: 'Demo Section', startSeconds: 510, formattedTime: '8:30' });
+  assert.deepEqual(chapters[3], { title: 'Final Deployment', startSeconds: 3900, formattedTime: '1:05:00' });
+
+  // Single timestamp is not a chapter list
+  assert.deepEqual(extractVideoChapters('Check out 01:20 for the funny moment!'), []);
+});
+
+test('Client-side Web Crypto AES-256-GCM backup encrypts, decrypts, and rejects wrong passphrase', async () => {
+  const sampleJson = JSON.stringify({
+    app: 'NextTube',
+    schemaVersion: 2,
+    subscribedChannelIds: ['UC1234567890123456789012'],
+  });
+
+  // Use lower iterations only in unit test for sub-50ms test speed
+  const envelope = await encryptBackupPayload(sampleJson, 'MySecretPass123!', 15000);
+  assert.equal(isEncryptedBackupPayload(envelope), true);
+  assert.equal(envelope.algorithm, 'AES-GCM');
+  assert.equal(envelope.kdf, 'PBKDF2');
+  assert.ok(!envelope.ciphertext.includes('UC1234567890123456789012'));
+
+  const decrypted = await decryptBackupPayload(envelope, 'MySecretPass123!');
+  assert.equal(decrypted, sampleJson);
+
+  await assert.rejects(() => decryptBackupPayload(envelope, 'WrongPassphrase'), /Incorrect passphrase/);
+  await assert.rejects(() => encryptBackupPayload(sampleJson, '12'), /at least 4 characters/);
+});
+
+test('SlidingWindowRateLimiter enforces burst limits, window expiry, LRU eviction, and playlist ID validation', () => {
+  const limiter = new SlidingWindowRateLimiter(10);
+  const t0 = 1_700_000_000_000;
+
+  assert.equal(limiter.check('search:1.2.3.4', 2, 10_000, t0).allowed, true);
+  assert.equal(limiter.check('search:1.2.3.4', 2, 10_000, t0 + 1000).allowed, true);
+  const blocked = limiter.check('search:1.2.3.4', 2, 10_000, t0 + 2000);
+  assert.equal(blocked.allowed, false);
+  assert.equal(blocked.remaining, 0);
+  assert.ok(blocked.retryAfterSeconds >= 8);
+  assert.ok(blocked.headers['Retry-After']);
+
+  // After window expires, requests are allowed again
+  assert.equal(limiter.check('search:1.2.3.4', 2, 10_000, t0 + 11_000).allowed, true);
+
+  // Playlist ID validation
+  assert.equal(parseValidYouTubePlaylistId('PL1234567890abcdef'), 'PL1234567890abcdef');
+  assert.equal(parseValidYouTubePlaylistId('VLPL1234567890abcdef'), 'PL1234567890abcdef');
+  assert.equal(parseValidYouTubePlaylistId('../bad'), null);
+});
+
+test('InnerTube search sp encoder produces canonical YouTube protobuf tokens', () => {
+  assert.equal(encodeYouTubeSearchSp({}), undefined);
+  assert.equal(encodeYouTubeSearchSp({ type: 'video' }), 'EgIQAQ==');
+  assert.equal(encodeYouTubeSearchSp({ sort: 'date' }), 'CAI=');
+  assert.equal(encodeYouTubeSearchSp({ sort: 'views' }), 'CAM=');
+  const combined = encodeYouTubeSearchSp({ uploadDate: 'week', duration: 'long', sort: 'views' });
+  assert.ok(typeof combined === 'string' && combined.length >= 8);
+});
+
+test('InnerTube fixture parsers extract authentic comments (modern + classic) and channel playlists', () => {
+  // 1. Modern commentEntityPayload + classic commentRenderer + continuation fixture
+  const commentsFixture = {
+    frameworkUpdates: {
+      entityBatchUpdate: {
+        mutations: [
+          {
+            entityKey: 'comment-key-1',
+            payload: {
+              commentEntityPayload: {
+                properties: {
+                  commentId: 'UgxModern001',
+                  content: { content: '01:20 bagian terbaiknya!' },
+                  publishedTime: '2 days ago',
+                },
+                author: {
+                  displayName: '@CreatorOfficial',
+                  isCreator: true,
+                  avatarThumbnailUrl: 'https://yt3.ggpht.com/avatar1.jpg',
+                },
+                toolbar: {
+                  likeCountNotliked: '1.2K',
+                  replyCount: '14',
+                  heartActiveTooltip: 'Hearted by creator',
+                },
+              },
+            },
+          },
+        ],
+      },
+    },
+    onResponseReceivedEndpoints: [
+      {
+        reloadContinuationItemsCommand: {
+          continuationItems: [
+            {
+              commentsHeaderRenderer: {
+                countText: { runs: [{ text: '245' }, { text: ' Comments' }] },
+              },
+            },
+            {
+              commentThreadRenderer: {
+                commentViewModel: {
+                  commentViewModel: {
+                    commentId: 'UgxModern001',
+                    commentKey: 'comment-key-1',
+                    pinnedText: 'Pinned by Creator',
+                  },
+                },
+              },
+            },
+            {
+              commentThreadRenderer: {
+                comment: {
+                  commentRenderer: {
+                    commentId: 'UgxClassic002',
+                    authorText: { simpleText: 'Viewer Dua' },
+                    authorThumbnail: { thumbnails: [{ url: 'https://yt3.ggpht.com/avatar2.jpg' }] },
+                    contentText: { runs: [{ text: 'Mantap banget!' }] },
+                    voteCount: { simpleText: '42' },
+                    publishedTimeText: { simpleText: '1 week ago' },
+                    replyCount: 3,
+                  },
+                },
+              },
+            },
+            {
+              continuationItemRenderer: {
+                continuationEndpoint: {
+                  continuationCommand: { token: 'NEXT_COMMENTS_TOKEN_XYZ' },
+                },
+              },
+            },
+          ],
+        },
+      },
+    ],
+  };
+
+  const parsedComments = parseInnerTubeCommentsPayload(commentsFixture);
+  assert.equal(parsedComments.totalCountText, '245 Comments');
+  assert.equal(parsedComments.continuation, 'NEXT_COMMENTS_TOKEN_XYZ');
+  assert.equal(parsedComments.comments.length, 2);
+  assert.equal(parsedComments.comments[0].id, 'UgxModern001');
+  assert.equal(parsedComments.comments[0].likes, 1200);
+  assert.equal(parsedComments.comments[0].pinned, true);
+  assert.equal(parsedComments.comments[0].hearted, true);
+  assert.equal(parsedComments.comments[0].authorIsChannelOwner, true);
+  assert.equal(parsedComments.comments[1].id, 'UgxClassic002');
+  assert.equal(parsedComments.comments[1].likes, 42);
+  assert.equal(parsedComments.comments[1].replyCount, 3);
+
+  // 2. Modern lockupViewModel + classic gridPlaylistRenderer channel playlists fixture
+  const playlistsFixture = {
+    contents: {
+      twoColumnBrowseResultsRenderer: {
+        tabs: [
+          {
+            tabRenderer: {
+              selected: true,
+              content: {
+                sectionListRenderer: {
+                  contents: [
+                    {
+                      lockupViewModel: {
+                        contentType: 'LOCKUP_CONTENT_TYPE_PLAYLIST',
+                        contentId: 'PLModernPlaylist001',
+                        rendererContext: {
+                          commandContext: {
+                            onTap: {
+                              innertubeCommand: {
+                                watchEndpoint: {
+                                  playlistId: 'PLModernPlaylist001',
+                                  videoId: 'dQw4w9WgXcQ',
+                                },
+                              },
+                            },
+                          },
+                        },
+                        metadata: {
+                          lockupMetadataViewModel: {
+                            title: { content: 'Full Next.js Series' },
+                            metadata: {
+                              contentMetadataViewModel: {
+                                metadataRows: [
+                                  { metadataParts: [{ text: { content: 'Updated 3 days ago' } }] },
+                                ],
+                              },
+                            },
+                          },
+                        },
+                        contentImage: {
+                          collectionThumbnailViewModel: {
+                            primaryThumbnail: {
+                              thumbnailViewModel: {
+                                image: { sources: [{ url: 'https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg' }] },
+                                overlays: [
+                                  {
+                                    thumbnailOverlayBadgeViewModel: {
+                                      thumbnailBadges: [
+                                        { thumbnailBadgeViewModel: { text: '18 videos' } },
+                                      ],
+                                    },
+                                  },
+                                ],
+                              },
+                            },
+                          },
+                        },
+                      },
+                    },
+                    {
+                      gridPlaylistRenderer: {
+                        playlistId: 'PLClassicPlaylist002',
+                        title: { simpleText: 'Classic Tutorials' },
+                        videoCountShortText: { simpleText: '9' },
+                        thumbnail: { thumbnails: [{ url: 'https://i.ytimg.com/vi/abc12345678/hqdefault.jpg' }] },
+                        navigationEndpoint: { watchEndpoint: { videoId: 'abc12345678' } },
+                      },
+                    },
+                    {
+                      continuationItemRenderer: {
+                        continuationEndpoint: {
+                          continuationCommand: { token: 'NEXT_PLAYLISTS_TOKEN_99' },
+                        },
+                      },
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        ],
+      },
+    },
+  };
+
+  const parsedPlaylists = parseInnerTubeChannelPlaylistsPayload(playlistsFixture);
+  assert.equal(parsedPlaylists.continuation, 'NEXT_PLAYLISTS_TOKEN_99');
+  assert.equal(parsedPlaylists.playlists.length, 2);
+  assert.equal(parsedPlaylists.playlists[0].playlistId, 'PLModernPlaylist001');
+  assert.equal(parsedPlaylists.playlists[0].videoCount, 18);
+  assert.equal(parsedPlaylists.playlists[0].firstVideoId, 'dQw4w9WgXcQ');
+  assert.equal(parsedPlaylists.playlists[1].playlistId, 'PLClassicPlaylist002');
+  assert.equal(parsedPlaylists.playlists[1].videoCount, 9);
 });

@@ -85,3 +85,114 @@ export function isSafeHttpUrl(rawUrl: string | null | undefined): boolean {
     return false;
   }
 }
+
+/**
+ * Validates a YouTube playlist ID (e.g., PL..., UU..., OLAK5uy_..., RD...).
+ */
+const YOUTUBE_PLAYLIST_ID_RE = /^[a-zA-Z0-9_-]{10,64}$/;
+
+export function parseValidYouTubePlaylistId(raw: string | null | undefined): string | null {
+  if (!raw || typeof raw !== 'string') return null;
+  const cleaned = raw.trim().replace(/^VL/, '');
+  if (!YOUTUBE_PLAYLIST_ID_RE.test(cleaned)) return null;
+  return cleaned;
+}
+
+/**
+ * Lightweight bounded sliding-window rate limiter for public NextTube API routes.
+ * Enforces memory bounds via LRU eviction so traffic spikes cannot exhaust serverless RAM.
+ */
+export interface RateLimitResult {
+  allowed: boolean;
+  limit: number;
+  remaining: number;
+  retryAfterSeconds: number;
+  headers: Record<string, string>;
+}
+
+export class SlidingWindowRateLimiter {
+  private buckets = new Map<string, number[]>();
+  private readonly maxKeys: number;
+
+  constructor(maxKeys = 1000) {
+    this.maxKeys = Math.max(10, maxKeys);
+  }
+
+  check(key: string, maxRequests: number, windowMs: number, now = Date.now()): RateLimitResult {
+    const cutoff = now - windowMs;
+    const existing = this.buckets.get(key) || [];
+    const recent = existing.filter((ts) => ts > cutoff);
+
+    let allowed = true;
+    let retryAfterSeconds = 0;
+
+    if (recent.length >= maxRequests) {
+      allowed = false;
+      const oldestInWindow = recent[0] ?? now;
+      retryAfterSeconds = Math.max(1, Math.ceil((oldestInWindow + windowMs - now) / 1000));
+    } else {
+      recent.push(now);
+    }
+
+    // Refresh LRU order
+    if (this.buckets.has(key)) {
+      this.buckets.delete(key);
+    } else if (this.buckets.size >= this.maxKeys) {
+      const oldestKey = this.buckets.keys().next().value;
+      if (oldestKey !== undefined) {
+        this.buckets.delete(oldestKey);
+      }
+    }
+    this.buckets.set(key, recent);
+
+    const remaining = Math.max(0, maxRequests - recent.length);
+    const headers: Record<string, string> = {
+      'X-RateLimit-Limit': String(maxRequests),
+      'X-RateLimit-Remaining': String(remaining),
+      ...(allowed ? {} : { 'Retry-After': String(retryAfterSeconds) }),
+    };
+
+    return {
+      allowed,
+      limit: maxRequests,
+      remaining,
+      retryAfterSeconds,
+      headers,
+    };
+  }
+
+  clear(): void {
+    this.buckets.clear();
+  }
+}
+
+const globalApiLimiter = new SlidingWindowRateLimiter(1500);
+
+/**
+ * Extracts a normalized client identifier from Next.js / Vercel request headers.
+ */
+export function getClientIdentifier(headers: Headers): string {
+  const forwarded = headers.get('x-forwarded-for');
+  if (forwarded) {
+    const first = forwarded.split(',')[0]?.trim();
+    if (first) return first;
+  }
+  const realIp = headers.get('x-real-ip')?.trim();
+  if (realIp) return realIp;
+  const cfIp = headers.get('cf-connecting-ip')?.trim();
+  if (cfIp) return cfIp;
+  return 'anonymous';
+}
+
+/**
+ * Checks per-IP rate limit for a named API route bucket (default: 90 req / 60s).
+ */
+export function checkApiRateLimit(
+  headers: Headers,
+  routeBucket: string,
+  maxRequests = 90,
+  windowMs = 60_000
+): RateLimitResult {
+  const clientId = getClientIdentifier(headers);
+  return globalApiLimiter.check(`${routeBucket}:${clientId}`, maxRequests, windowMs);
+}

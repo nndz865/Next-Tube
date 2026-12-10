@@ -4,7 +4,7 @@ import { parseYouTubeViews } from '@/lib/youtube-views';
 import { safeFetchYouTube } from '@/lib/youtube-fetch';
 import { getVideoDetailsViaInnerTube } from '@/lib/youtube-innertube';
 import { INITIAL_VIDEOS } from '@/data/videos';
-import { parseValidYouTubeVideoId } from '@/lib/api-security';
+import { checkApiRateLimit, parseValidYouTubeVideoId } from '@/lib/api-security';
 import {
   buildCanonicalYouTubeChannelUrl,
   extractChannelIdentityFromUrl,
@@ -14,6 +14,13 @@ import {
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
+  const rate = checkApiRateLimit(req.headers, 'youtube-details', 120, 60_000);
+  if (!rate.allowed) {
+    return NextResponse.json(
+      { error: 'Too many requests' },
+      { status: 429, headers: rate.headers }
+    );
+  }
   const { searchParams } = new URL(req.url);
   const rawId = searchParams.get('videoId') || searchParams.get('id') || '';
   const videoId = parseValidYouTubeVideoId(rawId);

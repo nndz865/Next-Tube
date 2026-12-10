@@ -6,7 +6,7 @@ import { safeFetchYouTube } from '@/lib/youtube-fetch';
 import { searchViaInnerTube } from '@/lib/youtube-innertube';
 import { INITIAL_VIDEOS } from '@/data/videos';
 import { BoundedTTLCache } from '@/lib/lru-cache';
-import { parseBoundedInt, sanitizeSearchQuery } from '@/lib/api-security';
+import { checkApiRateLimit, parseBoundedInt, sanitizeSearchQuery } from '@/lib/api-security';
 
 // Diverse topic pools for dynamic and ever-fresh YouTube Home Feed recommendations
 const MASTER_TOPIC_POOLS: Record<string, string[]> = {
@@ -84,6 +84,13 @@ function getRandomQueries(explicitCategory?: string): { category: string; query:
 const homeCache = new BoundedTTLCache<any[]>(60, 5 * 60 * 1000);
 
 export async function GET(req: NextRequest) {
+  const rate = checkApiRateLimit(req.headers, 'youtube-trending', 80, 60_000);
+  if (!rate.allowed) {
+    return NextResponse.json(
+      { error: 'Too many requests', results: [] },
+      { status: 429, headers: rate.headers }
+    );
+  }
   const { searchParams } = new URL(req.url);
   const explicitCategory = sanitizeSearchQuery(searchParams.get('category'), 60);
   const dateParam = sanitizeSearchQuery(searchParams.get('date'), 20);
