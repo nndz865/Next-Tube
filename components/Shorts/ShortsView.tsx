@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useApp } from '@/context/AppContext';
+import { useLanguage } from '@/context/LanguageContext';
 import { useMediaSession } from '@/hooks/useMediaSession';
 import { Video } from '@/types';
 import {
@@ -61,6 +62,7 @@ export const ShortsView: React.FC = () => {
     setShareModalVideo,
     openChannel,
   } = useApp();
+  const { t } = useLanguage();
 
   const shorts =
     shortsFeedOverride && shortsFeedOverride.videos.length > 0
@@ -561,7 +563,9 @@ export const ShortsView: React.FC = () => {
               title="Muat rekomendasi shorts baru"
             >
               <RefreshCw className={`w-3.5 h-3.5 text-red-400 ${isRefreshing ? 'animate-spin' : ''}`} />
-              <span className="hidden xs:inline">{isRefreshing ? 'Memuat...' : 'Acak Shorts'}</span>
+              <span className="hidden xs:inline">
+                {isRefreshing ? t('shorts.loading') : t('shorts.refresh')}
+              </span>
             </button>
           </>
         )}
@@ -831,7 +835,7 @@ export const ShortsView: React.FC = () => {
                         <ThumbsDown className={`w-5 h-5 sm:w-5.5 sm:h-5.5 ${isDisliked ? 'fill-current' : ''}`} />
                       </button>
                       <span className="text-[10px] font-semibold mt-1 text-white/90 drop-shadow-md">
-                        Tidak suka
+                        {t('shorts.dislike')}
                       </span>
                     </div>
 
@@ -849,7 +853,7 @@ export const ShortsView: React.FC = () => {
                         <MessageSquare className="w-5 h-5 sm:w-5.5 sm:h-5.5" />
                       </button>
                       <span className="text-[11px] font-bold mt-1 text-white drop-shadow-md tracking-tight">
-                        {short.commentsCount > 0 ? formatCount(short.commentsCount) : 'Komentar'}
+                        {short.commentsCount > 0 ? formatCount(short.commentsCount) : t('shorts.comments')}
                       </span>
                     </div>
 
@@ -867,7 +871,7 @@ export const ShortsView: React.FC = () => {
                         <Share2 className="w-5 h-5 sm:w-5.5 sm:h-5.5" />
                       </button>
                       <span className="text-[10px] font-semibold mt-1 text-white/90 drop-shadow-md">
-                        Bagikan
+                        {t('actions.share')}
                       </span>
                     </div>
 
@@ -969,7 +973,7 @@ export const ShortsView: React.FC = () => {
                             : 'bg-white hover:bg-neutral-100 text-black'
                         }`}
                       >
-                        {isSubscribed ? 'Disubscribe' : 'Subscribe'}
+                        {isSubscribed ? t('actions.subscribed') : t('actions.subscribe')}
                       </button>
                     </div>
 

@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useRef, useCallback, useMemo, useSyncExternalStore } from 'react';
 import { useApp } from '@/context/AppContext';
+import { usePlayerPlayback } from '@/context/PlayerPlaybackContext';
 import {
   Play,
   Pause,
@@ -37,12 +38,6 @@ export const FloatingMiniPlayer: React.FC = () => {
     isMiniPlayerDismissed,
     dismissMiniPlayer,
     restoreWatchPage,
-    isPlayerPlaying,
-    setIsPlayerPlaying,
-    playerCurrentTime,
-    setPlayerCurrentTime,
-    livePlayerTimeRef,
-    playerDuration,
     playbackPreferences,
     updateWatchProgress,
     videos,
@@ -53,6 +48,14 @@ export const FloatingMiniPlayer: React.FC = () => {
     removeFromQueue,
     clearQueue,
   } = useApp();
+  const {
+    isPlayerPlaying,
+    setIsPlayerPlaying,
+    playerCurrentTime,
+    setPlayerCurrentTime,
+    livePlayerTimeRef,
+    playerDuration,
+  } = usePlayerPlayback();
 
   const { title: displayTitle } = useDeArrow(activeVideo);
   const iframeRef = useRef<HTMLIFrameElement>(null);
