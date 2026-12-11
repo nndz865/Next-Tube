@@ -42,6 +42,9 @@ export const QrCameraScanner: React.FC<QrCameraScannerProps> = ({ onTokenDetecte
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const rafRef = useRef<number | null>(null);
+  const isMountedRef = useRef(true);
+  const sessionIdRef = useRef(0);
+  const isStartingRef = useRef(false);
   const onTokenDetectedRef = useRef(onTokenDetected);
 
   useEffect(() => {
@@ -49,6 +52,8 @@ export const QrCameraScanner: React.FC<QrCameraScannerProps> = ({ onTokenDetecte
   }, [onTokenDetected]);
 
   const stopCamera = useCallback(() => {
+    sessionIdRef.current += 1;
+    isStartingRef.current = false;
     if (rafRef.current !== null) {
       cancelAnimationFrame(rafRef.current);
       rafRef.current = null;
@@ -60,16 +65,76 @@ export const QrCameraScanner: React.FC<QrCameraScannerProps> = ({ onTokenDetecte
     if (videoRef.current) {
       videoRef.current.srcObject = null;
     }
-    setIsCameraActive(false);
+    if (isMountedRef.current) {
+      setIsCameraActive(false);
+    }
   }, []);
 
   useEffect(() => {
+    isMountedRef.current = true;
     return () => {
+      isMountedRef.current = false;
       stopCamera();
     };
   }, [stopCamera]);
 
+  // Attach active MediaStream once the <video> element is mounted in the DOM
+  useEffect(() => {
+    if (!isCameraActive) return;
+    const videoEl = videoRef.current;
+    const stream = streamRef.current;
+    const DetectorCtor = getBarcodeDetectorCtor();
+    if (!videoEl || !stream || !DetectorCtor) return;
+
+    const activeSession = sessionIdRef.current;
+    const detector = new DetectorCtor({ formats: ['qr_code'] });
+    videoEl.srcObject = stream;
+    void videoEl.play().catch(() => {});
+
+    let lastScanTs = 0;
+    const scanLoop = async (ts: number) => {
+      if (
+        !isMountedRef.current ||
+        sessionIdRef.current !== activeSession ||
+        !streamRef.current ||
+        !videoRef.current
+      ) {
+        return;
+      }
+      if (ts - lastScanTs >= 250 && videoRef.current.readyState >= 2) {
+        lastScanTs = ts;
+        try {
+          const results = await detector.detect(videoRef.current);
+          if (!isMountedRef.current || sessionIdRef.current !== activeSession) return;
+          for (const item of results) {
+            const raw = item.rawValue?.trim() || '';
+            if (isDeviceSyncToken(raw)) {
+              stopCamera();
+              onTokenDetectedRef.current(raw);
+              return;
+            }
+          }
+        } catch {
+          // Ignore transient frame decode errors
+        }
+      }
+      if (isMountedRef.current && sessionIdRef.current === activeSession && streamRef.current) {
+        rafRef.current = requestAnimationFrame(scanLoop);
+      }
+    };
+
+    rafRef.current = requestAnimationFrame(scanLoop);
+
+    return () => {
+      if (rafRef.current !== null) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+    };
+  }, [isCameraActive, stopCamera]);
+
   const startCamera = async () => {
+    if (isStartingRef.current || streamRef.current) return;
     setScanError(null);
     const DetectorCtor = getBarcodeDetectorCtor();
     if (!DetectorCtor) {
@@ -81,49 +146,30 @@ export const QrCameraScanner: React.FC<QrCameraScannerProps> = ({ onTokenDetecte
       return;
     }
 
+    isStartingRef.current = true;
+    const currentSession = ++sessionIdRef.current;
+
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: { ideal: 'environment' } },
         audio: false,
       });
+
+      // If unmounted or cancelled while awaiting camera permission, release hardware immediately
+      if (!isMountedRef.current || sessionIdRef.current !== currentSession) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
+
+      isStartingRef.current = false;
       streamRef.current = stream;
       setIsCameraActive(true);
-
-      const detector = new DetectorCtor({ formats: ['qr_code'] });
-
-      // Attach stream once video element mounts
-      requestAnimationFrame(() => {
-        const videoEl = videoRef.current;
-        if (!videoEl || !streamRef.current) return;
-        videoEl.srcObject = streamRef.current;
-        void videoEl.play().catch(() => {});
-
-        let lastScanTs = 0;
-        const scanLoop = async (ts: number) => {
-          if (!streamRef.current || !videoRef.current) return;
-          if (ts - lastScanTs >= 250 && videoRef.current.readyState >= 2) {
-            lastScanTs = ts;
-            try {
-              const results = await detector.detect(videoRef.current);
-              for (const item of results) {
-                const raw = item.rawValue?.trim() || '';
-                if (isDeviceSyncToken(raw)) {
-                  stopCamera();
-                  onTokenDetectedRef.current(raw);
-                  return;
-                }
-              }
-            } catch {
-              // Ignore transient frame decode errors
-            }
-          }
-          rafRef.current = requestAnimationFrame(scanLoop);
-        };
-        rafRef.current = requestAnimationFrame(scanLoop);
-      });
     } catch {
-      stopCamera();
-      setScanError(t('sync.cameraDenied'));
+      isStartingRef.current = false;
+      if (isMountedRef.current && sessionIdRef.current === currentSession) {
+        stopCamera();
+        setScanError(t('sync.cameraDenied'));
+      }
     }
   };
 

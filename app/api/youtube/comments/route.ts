@@ -24,7 +24,14 @@ export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const videoId = parseValidYouTubeVideoId(searchParams.get('videoId'));
   const sortParam = searchParams.get('sort') === 'newest' ? 'newest' : 'top';
-  const continuation = sanitizeSearchQuery(searchParams.get('continuation'), 512) || undefined;
+  const rawContinuation = searchParams.get('continuation')?.trim() || '';
+  if (rawContinuation.length > 2048) {
+    return NextResponse.json(
+      { error: 'Continuation token exceeds maximum allowed length', comments: [], continuation: null },
+      { status: 400, headers: rate.headers }
+    );
+  }
+  const continuation = rawContinuation ? sanitizeSearchQuery(rawContinuation, 2048) || undefined : undefined;
 
   if (!videoId) {
     return NextResponse.json(
@@ -33,7 +40,7 @@ export async function GET(req: NextRequest) {
     );
   }
 
-  const cacheKey = `${videoId}::${sortParam}::${continuation ? continuation.slice(0, 48) : 'page1'}`;
+  const cacheKey = `${videoId}::${sortParam}::${continuation || 'page1'}`;
   const cached = commentsCache.get(cacheKey);
   if (cached) {
     return NextResponse.json(
@@ -59,7 +66,10 @@ export async function GET(req: NextRequest) {
   return NextResponse.json(page, {
     headers: {
       ...rate.headers,
-      'Cache-Control': 'public, s-maxage=180, stale-while-revalidate=600',
+      'Cache-Control':
+        page.comments.length > 0
+          ? 'public, s-maxage=180, stale-while-revalidate=600'
+          : 'no-store',
     },
   });
 }
