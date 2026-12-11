@@ -109,18 +109,27 @@ export function generatePairingPin(): string {
  * folders, Watch Later, likes, and settings intact.
  */
 export function buildCompactSyncBackup(full: BackupPayloadV2): BackupPayloadV2 {
+  const subscribedSet = new Set(full.data.subscribedChannelIds || []);
   return {
     ...full,
     data: {
       ...full.data,
       savedVideosMap: {},
-      channels: (full.data.channels || []).map((ch) => ({
-        ...ch,
-        description: '',
-        banner: '',
-      })),
-      historyVideoIds: (full.data.historyVideoIds || []).slice(0, 30),
-      searchHistoryEntries: (full.data.searchHistoryEntries || []).slice(0, 20),
+      channels: (full.data.channels || [])
+        .filter((ch) => subscribedSet.has(ch.id))
+        .map((ch) => ({
+          id: ch.id,
+          title: ch.title,
+          avatar: '',
+          handle: ch.handle,
+          subscribers: '',
+          verified: ch.verified,
+          isSubscribed: true,
+          videosCount: 0,
+          description: '',
+        })),
+      historyVideoIds: (full.data.historyVideoIds || []).slice(0, 20),
+      searchHistoryEntries: (full.data.searchHistoryEntries || []).slice(0, 15),
       watchProgressMap: {},
     },
   };

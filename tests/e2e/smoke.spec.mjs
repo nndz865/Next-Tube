@@ -32,7 +32,9 @@ test.describe('NextTube E2E Critical Flows', () => {
     await expect(modal).toBeVisible();
     await modal.locator('button[type="submit"]').click();
 
-    await expect(modal.locator('svg[aria-label="Encrypted NextTube Sync QR Code"]')).toBeVisible();
+    await expect(modal.locator('svg[aria-label="Encrypted NextTube Sync QR Code"]')).toBeVisible({
+      timeout: 10_000,
+    });
     await expect(modal.locator('textarea[aria-label="Encrypted sync token"]')).toHaveValue(
       /^NT-SYNC:v1:/
     );

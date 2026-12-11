@@ -1030,9 +1030,25 @@ test('E2EE Device Sync compresses, encrypts, decrypts, and generates valid ISO Q
   assert.match(pin, /^\d{6}$/);
 
   const v1 = makeVideo({ id: 'yt-sync0000001' });
+  const sampleChannels = Array.from({ length: 10 }, (_, idx) => ({
+    id: idx < 4 ? `UC123456789012345678900${idx}` : `c-unsub-${idx}`,
+    title: `Creator Channel ${idx}`,
+    avatar: `https://yt3.googleusercontent.com/very-long-avatar-url-example-${idx}=s176-c-k-c0x00ffffff-no-rj`,
+    banner: `https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=1600&idx=${idx}`,
+    handle: `@creator${idx}`,
+    subscribers: '1.2M',
+    verified: true,
+    isSubscribed: idx < 4,
+    videosCount: 250,
+    description: 'Long channel description text that should be stripped in compact QR sync mode.',
+    joinedDate: 'Jan 10, 2020',
+    viewsCount: '50M views',
+    links: [{ title: 'Website', url: 'https://example.com' }],
+  }));
+
   const fullPayload = createBackupPayload({
-    subscribedChannelIds: ['UC1234567890123456789012'],
-    channels: [],
+    subscribedChannelIds: sampleChannels.slice(0, 4).map((c) => c.id),
+    channels: sampleChannels,
     likedVideoIds: [v1.id],
     dislikedVideoIds: [],
     watchLaterIds: [v1.id],
@@ -1051,7 +1067,8 @@ test('E2EE Device Sync compresses, encrypts, decrypts, and generates valid ISO Q
 
   const compact = buildCompactSyncBackup(fullPayload);
   assert.deepEqual(compact.data.savedVideosMap, {});
-  assert.deepEqual(compact.data.subscribedChannelIds, ['UC1234567890123456789012']);
+  assert.equal(compact.data.channels.length, 4);
+  assert.deepEqual(compact.data.subscribedChannelIds, sampleChannels.slice(0, 4).map((c) => c.id));
 
   const packed = await packEncryptedSyncToken(JSON.stringify(compact), pin, 12_000);
   assert.equal(isDeviceSyncToken(packed.token), true);
@@ -1061,7 +1078,7 @@ test('E2EE Device Sync compresses, encrypts, decrypts, and generates valid ISO Q
   const validated = validateAndParseBackup(unpackedJson);
   assert.equal(validated.ok, true);
   if (validated.ok) {
-    assert.deepEqual(validated.data.subscribedChannelIds, ['UC1234567890123456789012']);
+    assert.deepEqual(validated.data.subscribedChannelIds, sampleChannels.slice(0, 4).map((c) => c.id));
     assert.deepEqual(validated.data.watchLaterIds, [v1.id]);
   }
 
