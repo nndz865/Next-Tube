@@ -63,7 +63,10 @@ export async function GET(req: NextRequest) {
       {
         headers: {
           ...rate.headers,
-          'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=1800',
+          'Cache-Control':
+            videos.length > 0
+              ? 'public, s-maxage=300, stale-while-revalidate=1800'
+              : 'no-store',
         },
       }
     );
@@ -73,7 +76,14 @@ export async function GET(req: NextRequest) {
   const channelId = sanitizeSearchQuery(searchParams.get('channelId'), 64) || undefined;
   const handle = sanitizeSearchQuery(searchParams.get('handle'), 80) || undefined;
   const title = sanitizeSearchQuery(searchParams.get('title'), 120) || undefined;
-  const continuation = sanitizeSearchQuery(searchParams.get('continuation'), 512) || undefined;
+  const rawContinuation = searchParams.get('continuation')?.trim() || '';
+  if (rawContinuation.length > 2048) {
+    return NextResponse.json(
+      { error: 'Continuation token exceeds maximum allowed length', playlists: [], continuation: null },
+      { status: 400, headers: rate.headers }
+    );
+  }
+  const continuation = rawContinuation ? sanitizeSearchQuery(rawContinuation, 2048) || undefined : undefined;
 
   if (!channelId && !handle && !title && !continuation) {
     return NextResponse.json(
@@ -82,7 +92,7 @@ export async function GET(req: NextRequest) {
     );
   }
 
-  const cacheKey = `${channelId || handle || title || 'cont'}::${continuation ? continuation.slice(0, 48) : 'page1'}`;
+  const cacheKey = `${channelId || handle || title || 'cont'}::${continuation || 'page1'}`;
   const cached = playlistsCache.get(cacheKey);
   if (cached) {
     return NextResponse.json(
@@ -110,7 +120,10 @@ export async function GET(req: NextRequest) {
   return NextResponse.json(result, {
     headers: {
       ...rate.headers,
-      'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=1800',
+      'Cache-Control':
+        result.playlists.length > 0
+          ? 'public, s-maxage=300, stale-while-revalidate=1800'
+          : 'no-store',
     },
   });
 }

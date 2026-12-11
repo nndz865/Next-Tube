@@ -360,8 +360,12 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
 
   // Floating PiP Miniplayer states (high-frequency playback ticks live in PlayerPlaybackContext)
   const [isMiniPlayerDismissed, setIsMiniPlayerDismissed] = useState<boolean>(false);
-  const { setIsPlayerPlaying, setPlayerCurrentTime, livePlayerTimeRef } =
-    usePlayerPlaybackActions();
+  const {
+    setIsPlayerPlaying,
+    setPlayerCurrentTime,
+    setPlayerDuration,
+    livePlayerTimeRef,
+  } = usePlayerPlaybackActions();
   const [channels, setChannels] = useState<Channel[]>(INITIAL_CHANNELS);
   const [subscribedChannelIds, setSubscribedChannelIds] = useState<string[]>([
     'c-sebastian-tedy',
@@ -1537,6 +1541,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
           const resumeSec = canResume ? Math.floor(savedProgress.currentTime) : 0;
           livePlayerTimeRef.current = resumeSec;
           setPlayerCurrentTime(resumeSec);
+          setPlayerDuration(0);
         }
         setActiveVideo(found);
         setIsMiniPlayerDismissed(false);
@@ -1573,6 +1578,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
       livePlayerTimeRef,
       setIsPlayerPlaying,
       setPlayerCurrentTime,
+      setPlayerDuration,
     ]
   );
 
@@ -1639,7 +1645,9 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
           return exists ? prev : [targetVideo, ...prev];
         });
         if (activeVideo?.id !== targetVideo.id) {
+          livePlayerTimeRef.current = 0;
           setPlayerCurrentTime(0);
+          setPlayerDuration(0);
         }
         setActiveVideo(targetVideo);
         setIsMiniPlayerDismissed(false);

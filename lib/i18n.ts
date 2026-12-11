@@ -117,7 +117,7 @@ export const TRANSLATIONS = {
     'sync.scanImage': 'Pindai Gambar QR',
     'sync.cameraHint': 'Arahkan kamera ke QR Code NextTube pada perangkat pengirim.',
     'sync.cameraUnsupported':
-      'Browser ini belum mendukung BarcodeDetector bawaan. Gunakan Pindai Gambar QR, tempel Kode Sync, atau unggah file .ntsync.',
+      'Browser ini belum mendukung BarcodeDetector bawaan. Tempel Kode Sync atau unggah file .ntsync.',
     'sync.cameraDenied': 'Izin kamera ditolak atau kamera tidak tersedia.',
     'sync.qrNotFoundInImage': 'Tidak ditemukan QR Code NextTube yang valid pada gambar tersebut.',
     'sync.qrScanned': 'QR Code berhasil dipindai! Masukkan PIN pairing lalu klik Buka & Pratinjau Data.',
