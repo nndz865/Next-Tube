@@ -5,6 +5,7 @@ import { Video, SponsorSegment, SponsorBlockSettings } from '@/types';
 import { SponsorBlockService, CATEGORY_LABELS } from '@/lib/sponsorblock';
 import { formatChapterTimestamp } from '@/lib/chapters';
 import { useApp } from '@/context/AppContext';
+import { usePlayerPlayback } from '@/context/PlayerPlaybackContext';
 import {
   Shield,
   ShieldAlert,
@@ -71,15 +72,17 @@ declare global {
 
 export const YouTubePlayer: React.FC<YouTubePlayerProps> = ({ video, settings, onEnded }) => {
   const {
+    playbackPreferences,
+    updateWatchProgress,
+    playerCommand,
+  } = useApp();
+  const {
     playerCurrentTime: globalCurrentTime,
     setPlayerCurrentTime: setGlobalCurrentTime,
     livePlayerTimeRef,
     setPlayerDuration: setGlobalDuration,
     setIsPlayerPlaying: setGlobalIsPlaying,
-    playbackPreferences,
-    updateWatchProgress,
-    playerCommand,
-  } = useApp();
+  } = usePlayerPlayback();
 
   const containerRef = useRef<HTMLDivElement>(null);
   const iframeRef = useRef<HTMLIFrameElement>(null);

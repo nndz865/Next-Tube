@@ -7,10 +7,10 @@ Platform streaming dan penjelajahan video modern berbasis <strong>Next.js 15</st
 </p>
 <p align="center">
 <img src="https://img.shields.io/badge/TypeScript-100%25-3178C6?style=for-the-badge&logo=typescript&logoColor=white" alt="TypeScript 100%" />
-<img src="https://img.shields.io/badge/Next.js-15.4.9-000000?style=for-the-badge&logo=nextdotjs&logoColor=white" alt="Next.js 15" />
-<img src="https://img.shields.io/badge/React-19.2.1-61DAFB?style=for-the-badge&logo=react&logoColor=black" alt="React 19" />
+<img src="https://img.shields.io/badge/Next.js-15.5-000000?style=for-the-badge&logo=nextdotjs&logoColor=white" alt="Next.js 15" />
+<img src="https://img.shields.io/badge/React-19.2-61DAFB?style=for-the-badge&logo=react&logoColor=black" alt="React 19" />
 <img src="https://img.shields.io/badge/Tailwind_CSS-v4.1-06B6D4?style=for-the-badge&logo=tailwindcss&logoColor=white" alt="Tailwind CSS v4" />
-<img src="https://img.shields.io/badge/Bun-Lockfile-FBF0DF?style=for-the-badge&logo=bun&logoColor=black" alt="Bun" />
+<img src="https://img.shields.io/badge/Playwright-E2E-2EAD33?style=for-the-badge&logo=playwright&logoColor=white" alt="Playwright E2E" />
 <img src="https://img.shields.io/badge/PWA-Ready-5A0FC8?style=for-the-badge&logo=pwa&logoColor=white" alt="PWA Ready" />
 </p>
 <p align="center">
@@ -30,13 +30,15 @@ Platform streaming dan penjelajahan video modern berbasis <strong>Next.js 15</st
 
 ## Fitur Utama
 
-- **Streaming & Penjelajahan Lengkap**: Beranda berbasis kategori (`CategoryBar` + `VideoGrid`), halaman tonton (`WatchPage`), tampilan kanal (`ChannelView`), langganan (`SubscriptionsView`), dan umpan video pendek vertikal (`ShortsView` + `ShortsCommentsModal`).
-- **SponsorBlock Terintegrasi**: Melewati segmen `sponsor`, `intro`, dan `outro` secara otomatis (dengan opsi tambahan `selfpromo`, `interaction`, `music_offtopic`, `preview`, dan `filler`), lengkap dengan penanda segmen di timeline dan tombol **Undo** selama 4,5 detik.
-- **DeArrow Anti-Clickbait**: Mengganti judul dan thumbnail clickbait dengan judul serta cuplikan komunitas pilihan suara terbanyak melalui API DeArrow.
-- **Floating Mini Player**: Melanjutkan pemutaran video di jendela mengambang saat pengguna menelusuri halaman lain tanpa memuat ulang iframe.
-- **Pencarian Suara & Saran Kata Kunci**: Mendukung *voice search* (`VoiceSearchModal`) dan *autocomplete* pencarian melalui `/api/youtube/suggest`.
-- **Penyimpanan Offline-First (IndexedDB + `localStorage`)**: Riwayat tontonan, *Watch Later*, daftar langganan kanal, video yang disukai/tidak disukai, dan preferensi tema gelap tersimpan lokal di browser tanpa wajib login.
-- **Progressive Web App (PWA)**: Dapat diinstal di desktop maupun perangkat seluler (`manifest.json`) dengan Service Worker (`sw.js`) berstrategi *stale-while-revalidate*.
+- **Streaming & Penjelajahan Lengkap**: Beranda berbasis kategori (`CategoryBar` + `VideoGrid`), halaman tonton (`WatchPage`), profil kanal asli (`ChannelView` dengan tab Videos, Shorts, Live, dan Playlists), langganan (`SubscriptionsView`), serta antrean pemutaran (**Up Next Queue**).
+- **Native YouTube Shorts (60fps)**: Pemutar vertikal 9:16 dengan *3-slot warm iframe preloading*, kontrol `postMessage` tanpa reload, *interactive red seek/scrubber bar* 60fps (`ShortsScrubberBar`), dan *channel Shorts feed*.
+- **Transkrip Interaktif & Chapters**: Ekstraksi transkrip YouTube asli (`/api/youtube/transcript`) dengan pencarian kata di dalam video (*search-in-video*), *click-to-seek*, auto-highlight baris aktif, serta deteksi *video chapters* otomatis dari deskripsi.
+- **Komentar YouTube Asli**: Mengambil komentar nyata dari YouTube (`/api/youtube/comments`) lengkap dengan pagination, sortir *Top/Newest*, dan balasan.
+- **SponsorBlock & DeArrow**: Melewati segmen `sponsor`, `intro`, `outro` (dan 5 kategori opsional lain) dengan penanda timeline + tombol **Undo**, serta penggantian judul & thumbnail clickbait oleh komunitas DeArrow.
+- **Sinkronisasi Antar Perangkat E2EE (QR & Scanner Bawaan)**: Transfer koleksi, playlist, folder, langganan, dan pengaturan antar HP & Desktop tanpa akun menggunakan enkripsi **AES-256-GCM + PBKDF2** di browser, QR Code SVG lokal (ISO v1–v25), serta pemindai kamera & gambar QR bawaan (`QrCameraScanner`).
+- **Media Session API & Floating Mini Player**: Integrasi kontrol media OS/Lock-Screen/Headset (`useMediaSession`) dan jendela mengambang tanpa memuat ulang iframe.
+- **Dwibahasa Indonesia & Inggris (ID/EN)**: Pengalih bahasa instan di Navbar dan Pengaturan yang tersimpan lokal (`LanguageContext`).
+- **Penyimpanan Local-First (IndexedDB + `localStorage`) & PWA**: Mendukung impor langganan (YouTube Takeout CSV, NewPipe JSON, FreeTube JSON), backup terenkripsi AES-256-GCM, Service Worker v3 (`/offline.html`), serta isolasi error per fitur (`FeatureErrorBoundary`).
 
 ---
 
@@ -46,24 +48,25 @@ Berdasarkan analisis kode repositori, seluruh basis kode NextTube ditulis dengan
 
 | Lapisan | Teknologi & Versi | Peran dalam Proyek |
 | :--- | :--- | :--- |
-| **Bahasa Utama** | TypeScript | Pengetikan statis penuh untuk UI, *hooks*, *context*, *library*, dan API Routes |
-| **Framework** | Next.js `^15.4.9` (App Router) | Rendering sisi klien/server, routing, dan API proxy backend |
-| **UI Library** | React `^19.2.1` & React DOM | Komponen antarmuka reaktif dan manajemen state |
-| **Styling & Animasi** | Tailwind CSS `4.1.11`, `tw-animate-css`, `motion` | Desain responsif modern dan transisi antarmuka halus |
+| **Bahasa Utama** | TypeScript `5.9` | Pengetikan statis penuh untuk UI, *hooks*, *context*, *library*, dan API Routes |
+| **Framework** | Next.js `15.5` (App Router) | Rendering sisi klien/server, routing, dan API proxy backend |
+| **UI Library** | React `19.2` & React DOM | Komponen antarmuka reaktif dan manajemen state |
+| **Styling & Animasi** | Tailwind CSS `4.1`, `tw-animate-css` | Desain responsif modern, tema aksen kustom, dan transisi GPU 60fps |
 | **Ikon & Utilitas** | `lucide-react`, `clsx`, `tailwind-merge`, `class-variance-authority` | Ikon vektor dan komposisi kelas CSS dinamis |
-| **Data & Scraping** | InnerTube (kustom), `youtube-sr` `^4.3.12` | Pengambilan metadata, pencarian, trending, dan detail video |
-| **AI & Media** | `@google/genai` `^2.4.0`, `sharp` | Kapabilitas integrasi Gemini API sisi server dan pemrosesan gambar |
-| **Runtime / Package Manager** | Bun (`bun.lock`) / Node.js | Manajemen dependensi dan eksekusi skrip proyek |
+| **Data & Scraping** | InnerTube (kustom), `youtube-sr` `^4.3.12` | Pengambilan metadata, pencarian, trending, komentar, playlist, dan transkrip |
+| **Kriptografi & Sync** | Web Crypto API (`AES-256-GCM`), QR Encoder SVG Lokal | Backup terenkripsi & sinkronisasi antar perangkat E2EE 100% di sisi klien |
+| **Pengujian & CI** | `node:test`, Playwright E2E, GitHub Actions | Unit test, regression test, dan E2E browser otomatis pada setiap push/PR |
+| **Runtime / Package Manager** | Bun (`bun.lock`) / Node.js 20+ | Manajemen dependensi dan eksekusi skrip proyek |
 
 ---
 
 ## Arsitektur & Logika Inti Aplikasi
 
-### 1. Single-Page View Switcher & Global State (`app/page.tsx` & `context/AppContext.tsx`)
-Aplikasi menggunakan pola *single-page view switcher* di dalam `app/page.tsx` yang dikendalikan oleh `AppContext.tsx` (1.367 baris). `AppContext` menjadi pusat orkestrasi untuk:
-- Status pemutaran global (`activeVideo`, `globalCurrentTime`, `Duration`, `IsPlaying`) agar perpindahan antara `WatchPage` dan `FloatingMiniPlayer` tetap sinkron.
-- Manajemen daftar feed video, Shorts, hasil pencarian, autentikasi demo (`LoginModal`), serta preferensi **SponsorBlock** dan **DeArrow**.
-- Persistensi state pengguna ke IndexedDB dan `localStorage`.
+### 1. Single-Page View Switcher & Modular State (`app/page.tsx`, `context/`)
+Aplikasi menggunakan pola *single-page view switcher* di dalam `app/page.tsx` dengan code-splitting `next/dynamic` dan `FeatureErrorBoundary` per fitur. Manajemen state dipisah menjadi beberapa lapisan agar performa tetap 60fps:
+- **`PlayerPlaybackContext.tsx`**: Mengisolasi tick pemutaran berfrekuensi tinggi (`playerCurrentTime`, `playerDuration`, `isPlayerPlaying`, `livePlayerTimeRef`) dalam dual-context (`State` + `Actions` referentially-stable), sehingga komponen non-player (`Navbar`, `Sidebar`, `VideoGrid`, `CommentSection`, dll.) mengalami **0 re-render/detik** saat video diputar.
+- **`AppContext.tsx` & `context/domains.ts`**: Mengelola feed video, Shorts, pencarian, langganan, koleksi/playlist, antrean *Up Next*, **SponsorBlock**, **DeArrow**, serta persistensi IndexedDB/localStorage dengan *domain hooks* modular (`useFeedState`, `usePlayerState`, `useLibraryState`, `usePreferencesState`).
+- **`LanguageContext.tsx`**: Mengelola lokalisasi ID/EN secara sinkron dan bebas *hydration mismatch*.
 
 ### 2. Mesin Pengambilan Data YouTube & Fallback Bertingkat (`lib/youtube-innertube.ts`, `lib/youtube-fetch.ts`)
 Alih-alih bergantung pada kuota YouTube Data API v3 yang terbatas, NextTube menggunakan arsitektur pengambilan data multi-lapis:
@@ -148,8 +151,12 @@ Next-Tube/
 | `/api/youtube/search` | Mencari video dengan cache memori 5 menit dan fallback multi-sumber |
 | `/api/youtube/details` | Mengambil detail lengkap video melalui InnerTube dan fallback |
 | `/api/youtube/related` | Mengambil daftar video terkait untuk halaman tonton |
-| `/api/youtube/channel` | Mengambil informasi dan daftar video dari kanal tertentu |
-| `/api/youtube/shorts` | Mengambil daftar video vertikal Shorts |
+| `/api/youtube/channel` | Mengambil informasi profil kanal YouTube asli |
+| `/api/youtube/channel/videos` | Mengambil daftar video & Shorts kanal dengan continuation pagination |
+| `/api/youtube/channel/playlists` | Mengambil daftar playlist asli milik kanal YouTube |
+| `/api/youtube/comments` | Mengambil komentar YouTube asli dengan pagination & sortir |
+| `/api/youtube/transcript` | Mengambil transkrip/subtitle YouTube asli (multi-bahasa) via InnerTube |
+| `/api/youtube/shorts` | Mengambil daftar video vertikal Shorts dengan LRU cache |
 | `/api/youtube/suggest` | Menyediakan saran kata kunci pencarian secara real-time |
 | `/api/youtube/live` | Mengambil konten siaran langsung |
 | `/api/sponsorblock` | Proxy lokal untuk segmen skip SponsorBlock (`sponsor.ajay.app`) dengan validasi ID |
@@ -205,6 +212,7 @@ Next-Tube/
 | `bun run start` | Menjalankan hasil build produksi (`next start`) |
 | `bun run lint` | Memeriksa kualitas kode menggunakan ESLint (`eslint .`) |
 | `npm test` | Menjalankan rangkaian unit & regression test (`node:test`) |
+| `npm run test:e2e` | Menjalankan pengujian E2E browser dengan Playwright |
 | `bun run clean` | Membersihkan cache build Next.js (`next clean`) |
 
 ---

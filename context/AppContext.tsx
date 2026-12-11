@@ -46,6 +46,7 @@ import {
 } from '@/lib/queue';
 import { parseUrlState, buildAppUrl } from '@/lib/url-state';
 import { ProfileProvider, useProfile } from './ProfileContext';
+import { PlayerPlaybackProvider, usePlayerPlaybackActions } from './PlayerPlaybackContext';
 
 export type PlayerCommandType =
   | 'toggle-play'
@@ -99,18 +100,10 @@ interface AppContextType {
   addNewVideo: (video: Omit<Video, 'id' | 'views' | 'likes' | 'dislikes' | 'uploadedAt' | 'commentsCount'>) => void;
   searchYouTube: (query: string, filters?: SearchFilterParams) => Promise<Video[]>;
 
-  // Mini Floating PiP Player
+  // Mini Floating PiP Player (high-frequency playback ticks live in PlayerPlaybackContext)
   isMiniPlayerDismissed: boolean;
   dismissMiniPlayer: () => void;
   restoreWatchPage: () => void;
-  isPlayerPlaying: boolean;
-  setIsPlayerPlaying: (playing: boolean) => void;
-  togglePlayerPlay: () => void;
-  playerCurrentTime: number;
-  setPlayerCurrentTime: React.Dispatch<React.SetStateAction<number>>;
-  livePlayerTimeRef: React.MutableRefObject<number>;
-  playerDuration: number;
-  setPlayerDuration: React.Dispatch<React.SetStateAction<number>>;
 
   sponsorBlockSettings: SponsorBlockSettings;
   setSponsorBlockSettings: React.Dispatch<React.SetStateAction<SponsorBlockSettings>>;
@@ -365,12 +358,10 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
   const isHandlingPopStateRef = useRef<boolean>(false);
   const urlInitializedRef = useRef<boolean>(false);
 
-  // Floating PiP Miniplayer states
+  // Floating PiP Miniplayer states (high-frequency playback ticks live in PlayerPlaybackContext)
   const [isMiniPlayerDismissed, setIsMiniPlayerDismissed] = useState<boolean>(false);
-  const [isPlayerPlaying, setIsPlayerPlaying] = useState<boolean>(true);
-  const [playerCurrentTime, setPlayerCurrentTime] = useState<number>(0);
-  const livePlayerTimeRef = useRef<number>(0);
-  const [playerDuration, setPlayerDuration] = useState<number>(0);
+  const { setIsPlayerPlaying, setPlayerCurrentTime, livePlayerTimeRef } =
+    usePlayerPlaybackActions();
   const [channels, setChannels] = useState<Channel[]>(INITIAL_CHANNELS);
   const [subscribedChannelIds, setSubscribedChannelIds] = useState<string[]>([
     'c-sebastian-tedy',
@@ -638,7 +629,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     return () => {
       isCancelled = true;
     };
-  }, []);
+  }, [setIsPlayerPlaying]);
 
   // Save changes to IndexedDB when user updates state
   useEffect(() => {
@@ -1039,10 +1030,6 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     setIsMiniPlayerDismissed(false);
     setCurrentView('watch');
     window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, []);
-
-  const togglePlayerPlay = useCallback(() => {
-    setIsPlayerPlaying((prev) => !prev);
   }, []);
 
   // Fetch real trending YouTube shorts
@@ -1583,6 +1570,9 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
       activeVideo?.id,
       playbackPreferences.resumePlayback,
       watchProgressMap,
+      livePlayerTimeRef,
+      setIsPlayerPlaying,
+      setPlayerCurrentTime,
     ]
   );
 
@@ -2487,14 +2477,6 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
         isMiniPlayerDismissed,
         dismissMiniPlayer,
         restoreWatchPage,
-        isPlayerPlaying,
-        setIsPlayerPlaying,
-        togglePlayerPlay,
-        playerCurrentTime,
-        setPlayerCurrentTime,
-        livePlayerTimeRef,
-        playerDuration,
-        setPlayerDuration,
         currentView,
         setCurrentView,
         previousView,
@@ -2618,7 +2600,9 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => (
   <ProfileProvider>
-    <AppProviderInner>{children}</AppProviderInner>
+    <PlayerPlaybackProvider>
+      <AppProviderInner>{children}</AppProviderInner>
+    </PlayerPlaybackProvider>
   </ProfileProvider>
 );
 

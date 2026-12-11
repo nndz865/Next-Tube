@@ -31,6 +31,8 @@ import {
   Tv,
 } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
+import { usePlayerPlayback } from '@/context/PlayerPlaybackContext';
+import { useLanguage } from '@/context/LanguageContext';
 import { CommentSection } from './CommentSection';
 import { YouTubePlayer } from './YouTubePlayer';
 import { TranscriptPanel } from './TranscriptPanel';
@@ -234,10 +236,9 @@ export const WatchPage: React.FC = () => {
     reorderQueue,
     clearQueue,
     consumeNextInQueue,
-    isPlayerPlaying,
-    playerCurrentTime,
-    playerDuration,
   } = useApp();
+  const { isPlayerPlaying, playerCurrentTime, playerDuration } = usePlayerPlayback();
+  const { t } = useLanguage();
 
   const { title: watchVideoTitle } = useDeArrow(activeVideo);
   const [isDescExpanded, setIsDescExpanded] = useState(false);
@@ -880,10 +881,10 @@ export const WatchPage: React.FC = () => {
                 {isSubscribed ? (
                   <>
                     <CheckCircle2 className="w-3.5 h-3.5 text-blue-500 fill-blue-500/20" />
-                    <span>Disubscribe</span>
+                    <span>{t('actions.subscribed')}</span>
                   </>
                 ) : (
-                  <span>Subscribe</span>
+                  <span>{t('actions.subscribe')}</span>
                 )}
               </button>
             </div>
@@ -921,7 +922,7 @@ export const WatchPage: React.FC = () => {
                 className="flex items-center gap-2 px-3.5 py-2 rounded-full bg-gray-100 dark:bg-[#272727] hover:bg-gray-200 dark:hover:bg-[#333] border border-gray-200 dark:border-[#383838] text-xs font-semibold text-gray-800 dark:text-gray-200 transition-colors"
               >
                 <Share2 className="w-4 h-4" />
-                <span>Share</span>
+                <span>{t('actions.share')}</span>
               </button>
 
               {/* Save / Watch Later */}
@@ -935,7 +936,7 @@ export const WatchPage: React.FC = () => {
                 }`}
               >
                 {isSaved ? <BookmarkCheck className="w-4 h-4" /> : <Bookmark className="w-4 h-4" />}
-                <span>{isSaved ? 'Saved' : 'Watch Later'}</span>
+                <span>{isSaved ? t('actions.saved') : t('views.watchLater')}</span>
               </button>
 
               {/* Add to Playlist */}
@@ -946,7 +947,7 @@ export const WatchPage: React.FC = () => {
                 className="flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-gray-100 dark:bg-[#272727] hover:bg-gray-200 dark:hover:bg-[#333] border border-gray-200 dark:border-[#383838] text-xs font-semibold text-gray-800 dark:text-gray-200 transition-colors cursor-pointer"
               >
                 <ListPlus className="w-4 h-4" />
-                <span>Playlist</span>
+                <span>{t('actions.playlist')}</span>
               </button>
 
               {/* Playback Speed Quick Control */}
@@ -1086,12 +1087,12 @@ export const WatchPage: React.FC = () => {
               >
                 {isDescExpanded ? (
                   <>
-                    <span>Tampilkan lebih sedikit</span>
+                    <span>{t('actions.showLess')}</span>
                     <ChevronUp className="w-4 h-4" />
                   </>
                 ) : (
                   <>
-                    <span>Tampilkan lebih banyak / Selengkapnya</span>
+                    <span>{t('actions.showMore')}</span>
                     <ChevronDown className="w-4 h-4" />
                   </>
                 )}

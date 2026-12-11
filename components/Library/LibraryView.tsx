@@ -601,7 +601,7 @@ export const LibraryView: React.FC = () => {
           </div>
           <div>
             <h1 className="text-xl sm:text-2xl font-bold text-gray-900 dark:text-white">
-              Library &amp; Collections
+              {t('views.libraryTitle')}
             </h1>
             <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
               {playlists.length} playlists &bull; {playlistFolders.length} folders &bull; {allLibraryVideos.length} local videos
@@ -629,7 +629,7 @@ export const LibraryView: React.FC = () => {
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-default)] text-xs font-semibold text-gray-800 dark:text-gray-200 hover:bg-[var(--bg-hover)] cursor-pointer"
           >
             <Clock className="w-3.5 h-3.5 text-emerald-500" />
-            <span>Watch Later ({watchLaterIds.length})</span>
+            <span>{t('views.watchLater')} ({watchLaterIds.length})</span>
           </button>
           <button
             type="button"
@@ -640,7 +640,7 @@ export const LibraryView: React.FC = () => {
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-default)] text-xs font-semibold text-gray-800 dark:text-gray-200 hover:bg-[var(--bg-hover)] cursor-pointer"
           >
             <ThumbsUp className="w-3.5 h-3.5 text-rose-500" />
-            <span>Liked ({likedVideoIds.length})</span>
+            <span>{t('nav.liked')} ({likedVideoIds.length})</span>
           </button>
           <button
             type="button"
@@ -651,7 +651,7 @@ export const LibraryView: React.FC = () => {
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-default)] text-xs font-semibold text-gray-800 dark:text-gray-200 hover:bg-[var(--bg-hover)] cursor-pointer"
           >
             <History className="w-3.5 h-3.5 text-amber-500" />
-            <span>History ({historyVideoIds.length})</span>
+            <span>{t('nav.history')} ({historyVideoIds.length})</span>
           </button>
         </div>
       </div>
@@ -659,15 +659,15 @@ export const LibraryView: React.FC = () => {
       {/* Navigation Tabs */}
       <div className="flex items-center gap-2 overflow-x-auto pb-2 mb-5 scrollbar-none">
         {[
-          { id: 'playlists' as LibraryTab, label: 'Playlists & Folders', icon: ListVideo },
-          { id: 'smart' as LibraryTab, label: `Smart Collections (${smartCollections.length})`, icon: Sparkles },
-          { id: 'all' as LibraryTab, label: `All Local Videos (${allLibraryVideos.length})`, icon: Filter },
+          { id: 'playlists' as LibraryTab, label: t('views.playlistsFolders'), icon: ListVideo },
+          { id: 'smart' as LibraryTab, label: `${t('views.smartCollections')} (${smartCollections.length})`, icon: Sparkles },
+          { id: 'all' as LibraryTab, label: `${t('views.allLocalVideos')} (${allLibraryVideos.length})`, icon: Filter },
           {
             id: 'tools' as LibraryTab,
             label:
               duplicateReport.totalDuplicates > 0
-                ? `Maintenance & Backup (${duplicateReport.totalDuplicates})`
-                : 'Maintenance & Backup',
+                ? `${t('views.maintenanceBackup')} (${duplicateReport.totalDuplicates})`
+                : t('views.maintenanceBackup'),
             icon: HardDrive,
           },
         ].map((tab) => {
