@@ -2,6 +2,25 @@
 
 All notable changes to NextTube are documented in this file.
 
+## [2.8.0] — Performance Architecture, Interactive Transcripts, E2EE Device Sync & Full i18n
+### Performance & Architecture
+- Isolated high-frequency playback tick state (`playerCurrentTime`, `playerDuration`, `isPlayerPlaying`, `livePlayerTimeRef`) out of `AppContext` into a dedicated dual-context `PlayerPlaybackContext`, eliminating 1–4Hz global re-renders across non-player views (`Navbar`, `Sidebar`, `VideoGrid`, `CommentSection`).
+- Added modular domain selector hooks (`context/domains.ts`: `useFeedState`, `usePlayerState`, `useLibraryState`, `usePreferencesState`).
+- Added per-feature `FeatureErrorBoundary` isolation across `WatchPage`, `ShortsView`, `ChannelView`, `SubscriptionsView`, `LibraryView`, `SettingsView`, and `VideoGrid`.
+
+### New Features
+- **Interactive YouTube Transcripts (`/api/youtube/transcript` & `TranscriptPanel`)**: Fetches authentic YouTube captions via InnerTube (`IOS`/`ANDROID`/`ANDROID_VR`), with search-in-video filtering, click-to-seek timestamps, active cue auto-highlighting, language switcher, and copy-all.
+- **E2EE Cross-Device Sync (`DeviceSyncModal` & `QrCameraScanner`)**: Zero-account transfer of subscriptions, playlists, folders, Watch Later, and preferences using client-side AES-256-GCM + PBKDF2 encryption, pure-TypeScript ISO QR SVG generation (Versions 1–25 with 8-mask penalty selection), and a built-in zero-dependency Camera & QR Image Scanner (`BarcodeDetector`).
+- **OS & Lock-Screen Media Controls (`hooks/useMediaSession.ts`)**: Integrated Media Session API with artwork, metadata, play/pause, seek ±10s, and next-track controls for Watch, Mini Player, and Shorts.
+- **Complete ID / EN Localization (`lib/i18n.ts` & `LanguageContext`)**: Instant Indonesian/English interface switching across Navbar, Sidebar, Onboarding, VideoGrid, Subscriptions, Library, Settings, WatchPage, ChannelView, ShortsView, TranscriptPanel, and DeviceSyncModal.
+- **Playwright E2E Suite & CI**: Added 5 critical-flow Playwright E2E tests (`tests/e2e/smoke.spec.mjs`) integrated into GitHub Actions CI alongside unit tests, lint, typecheck, and production build.
+
+## [2.7.0] — Native Shorts Player, Authentic Channel & Comments, 60fps UI & Reliability
+- **Native 60fps Shorts Experience**: Fixed infinite Shorts skeleton loop on `ChannelView`, added 3-slot warm iframe preloading, zero-reload `postMessage` play/pause/mute, `ShortsScrubberBar` (click/drag/keyboard scrubbing), channel-scoped Shorts feed (`openShortVideo`), and fixed desktop/mobile scroll locking.
+- **Authentic YouTube Data**: Added `/api/youtube/comments`, `/api/youtube/channel/videos` (with continuation pagination), `/api/youtube/channel/playlists`, automatic authentic channel owner resolution (`lib/youtube-owner.ts`), interactive Video Chapters from descriptions, and server-backed YouTube Search Filters.
+- **Up Next Queue & Migration**: Implemented IndexedDB-persisted Up Next playback queue with Play Next, reorder, and Auto-Advance; added subscription importers for YouTube Takeout (CSV), NewPipe (JSON), and FreeTube (JSON); added AES-256-GCM encrypted backup export/import.
+- **Performance & Bundle Cleanup**: Removed unused dependencies (`motion`, `@google/genai`), added idle chunk preloading (`requestIdleCallback`), `content-visibility: auto`, `useDeferredValue`, `React.memo`, and 3-stage embed playback fallback.
+
 ## [2.6.1] — Post-Launch Optimization & Hardening (Development Branch)
 ### Performance
 - Code-split non-initial views (`WatchPage`, `ShortsView`, `SubscriptionsView`, `LibraryView`, `SettingsView`, `ChannelView`) and on-demand modals (`LoginModal`, `ShareModal`, `UploadModal`, `VoiceSearchModal`, `AddToPlaylistModal`, `FloatingMiniPlayer`) via `next/dynamic` in `app/page.tsx`.

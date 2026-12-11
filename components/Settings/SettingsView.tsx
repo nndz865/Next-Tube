@@ -1907,29 +1907,29 @@ export const SettingsView: React.FC = () => {
   const getSectionTitle = () => {
     switch (activeSection) {
       case 'general':
-        return 'Umum';
+        return t('settings.general');
       case 'appearance':
-        return 'Tampilan';
+        return t('settings.appearance');
       case 'sponsorblock':
         return 'SponsorBlock';
       case 'dearrow':
         return 'DeArrow';
       case 'player':
-        return 'Pemain';
+        return t('settings.player');
       case 'media':
-        return 'Audio dan video';
+        return 'Audio & Video';
       case 'history':
-        return 'Riwayat';
+        return t('settings.history');
       case 'notifications':
-        return 'Notifikasi';
+        return t('settings.notifications');
       case 'backup':
-        return 'Cadangkan dan pulihkan';
+        return t('settings.backup');
       case 'community':
-        return 'Komunitas';
+        return t('settings.community');
       case 'updates':
-        return 'Periksa untuk pembaruan';
+        return t('settings.updates');
       default:
-        return 'Pengaturan';
+        return t('settings.title');
     }
   };
 
@@ -1964,7 +1964,7 @@ export const SettingsView: React.FC = () => {
             </div>
             <div className="min-w-0 flex-1">
               <h2 className="text-base font-semibold text-gray-900 dark:text-white group-hover:text-red-600 dark:group-hover:text-red-400 transition-colors leading-tight">
-                Umum
+                {t('settings.general')}
               </h2>
               <p className="text-xs text-gray-500 dark:text-gray-400 truncate mt-0.5">
                 Bahasa, mini player, dan preferensi aplikasi
@@ -1983,7 +1983,7 @@ export const SettingsView: React.FC = () => {
             </div>
             <div className="min-w-0 flex-1">
               <h2 className="text-base font-semibold text-gray-900 dark:text-white group-hover:text-red-600 dark:group-hover:text-red-400 transition-colors leading-tight">
-                Tampilan
+                {t('settings.appearance')}
               </h2>
               <p className="text-xs text-gray-500 dark:text-gray-400 truncate mt-0.5">
                 Atur tema {isDarkMode ? '(Gelap)' : '(Terang)'} dan kenyamanan visual
@@ -2040,7 +2040,7 @@ export const SettingsView: React.FC = () => {
             </div>
             <div className="min-w-0 flex-1">
               <h2 className="text-base font-semibold text-gray-900 dark:text-white group-hover:text-red-600 dark:group-hover:text-red-400 transition-colors leading-tight">
-                Pemain
+                {t('settings.player')}
               </h2>
               <p className="text-xs text-gray-500 dark:text-gray-400 truncate mt-0.5">
                 Bawaan dan perilaku pemutar video
@@ -2078,7 +2078,7 @@ export const SettingsView: React.FC = () => {
             </div>
             <div className="min-w-0 flex-1">
               <h2 className="text-base font-semibold text-gray-900 dark:text-white group-hover:text-red-600 dark:group-hover:text-red-400 transition-colors leading-tight">
-                Riwayat
+                {t('settings.history')}
               </h2>
               <p className="text-xs text-gray-500 dark:text-gray-400 truncate mt-0.5">
                 Riwayat tontonan dan penelusuran
@@ -2097,7 +2097,7 @@ export const SettingsView: React.FC = () => {
             </div>
             <div className="min-w-0 flex-1">
               <h2 className="text-base font-semibold text-gray-900 dark:text-white group-hover:text-red-600 dark:group-hover:text-red-400 transition-colors leading-tight">
-                Notifikasi
+                {t('settings.notifications')}
               </h2>
               <p className="text-xs text-gray-500 dark:text-gray-400 truncate mt-0.5">
                 Tampilkan notifikasi untuk saluran baru
@@ -2116,7 +2116,7 @@ export const SettingsView: React.FC = () => {
             </div>
             <div className="min-w-0 flex-1">
               <h2 className="text-base font-semibold text-gray-900 dark:text-white group-hover:text-red-600 dark:group-hover:text-red-400 transition-colors leading-tight">
-                Cadangkan dan pulihkan
+                {t('settings.backup')}
               </h2>
               <p className="text-xs text-gray-500 dark:text-gray-400 truncate mt-0.5">
                 Impor dan ekspor langganan, daftar putar, ...
@@ -2135,7 +2135,7 @@ export const SettingsView: React.FC = () => {
             </div>
             <div className="min-w-0 flex-1">
               <h2 className="text-base font-semibold text-gray-900 dark:text-white group-hover:text-red-600 dark:group-hover:text-red-400 transition-colors leading-tight">
-                Komunitas
+                {t('settings.community')}
               </h2>
               <p className="text-xs text-gray-500 dark:text-gray-400 truncate mt-0.5">
                 Instagram, GitHub, TikTok, Saluran WhatsApp
@@ -2159,7 +2159,7 @@ export const SettingsView: React.FC = () => {
             </div>
             <div className="min-w-0 flex-1">
               <h2 className="text-base font-semibold text-gray-900 dark:text-white group-hover:text-red-600 dark:group-hover:text-red-400 transition-colors leading-tight">
-                Periksa untuk pembaruan
+                {t('settings.updates')}
               </h2>
               <p className="text-xs text-gray-500 dark:text-gray-400 truncate mt-0.5">
                 v2.8.0 &bull; PWA, E2EE Device Sync, Transcripts &amp; SANN404 FORUM GROUP

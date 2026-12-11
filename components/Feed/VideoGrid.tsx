@@ -30,6 +30,7 @@ import {
   SubscribedHighlightsShelf,
 } from './PersonalizedShelves';
 import { useApp } from '@/context/AppContext';
+import { useLanguage } from '@/context/LanguageContext';
 import { DurationFilter, LibrarySortOption, Video } from '@/types';
 import { filterFreshVideos } from '@/lib/video-freshness';
 import { sortAndFilterVideos } from '@/lib/library';
@@ -74,6 +75,7 @@ export const VideoGrid: React.FC<VideoGridProps> = ({
     addSearchHistory,
     personalization,
   } = useApp();
+  const { t } = useLanguage();
 
   const [directUrlInput, setDirectUrlInput] = useState<string>('');
   const [isDirectLoading, setIsDirectLoading] = useState<boolean>(false);
@@ -226,11 +228,11 @@ export const VideoGrid: React.FC<VideoGridProps> = ({
       );
     }
 
-    pageTitle = `YouTube results for "${searchQuery}"`;
+    pageTitle = t('feed.resultsFor', { query: searchQuery });
     pageIcon = <Youtube className="w-6 h-6 text-red-600" />;
   } else if (currentView === 'trending') {
     displayedVideos = [...displayedVideos].sort((a, b) => b.views - a.views);
-    pageTitle = 'Trending';
+    pageTitle = t('views.trending');
     pageIcon = <Flame className="w-6 h-6 text-red-500" />;
   } else if (currentView === 'shorts') {
     const shortsFiltered = displayedVideos.filter(
@@ -254,19 +256,19 @@ export const VideoGrid: React.FC<VideoGridProps> = ({
     displayedVideos = historyVideoIds
       .map(resolveVideo)
       .filter((v): v is Video => Boolean(v));
-    pageTitle = 'Watch History';
+    pageTitle = t('views.watchHistory');
     pageIcon = <History className="w-6 h-6 text-amber-500" />;
   } else if (currentView === 'watchLater') {
     displayedVideos = watchLaterIds
       .map(resolveVideo)
       .filter((v): v is Video => Boolean(v));
-    pageTitle = 'Watch Later';
+    pageTitle = t('views.watchLater');
     pageIcon = <Clock className="w-6 h-6 text-emerald-500" />;
   } else if (currentView === 'liked') {
     displayedVideos = likedVideoIds
       .map(resolveVideo)
       .filter((v): v is Video => Boolean(v));
-    pageTitle = 'Liked Videos';
+    pageTitle = t('views.likedVideos');
     pageIcon = <ThumbsUp className="w-6 h-6 text-rose-500" />;
   } else if (currentView === 'yourVideos') {
     displayedVideos = displayedVideos.filter((v) => v.channelId === user?.id || v.channelId === 'c-user-custom');
@@ -396,9 +398,7 @@ export const VideoGrid: React.FC<VideoGridProps> = ({
               <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
             )}
             <span className="font-medium">
-              {!isOnline
-                ? 'You are offline. Local Library, History, Watch Later, and cached pages remain accessible.'
-                : feedError}
+              {!isOnline ? t('feed.offlineNotice') : feedError}
             </span>
           </div>
           {isOnline && (
@@ -408,7 +408,7 @@ export const VideoGrid: React.FC<VideoGridProps> = ({
               className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-semibold transition-colors cursor-pointer"
             >
               <RefreshCw className="w-3.5 h-3.5" />
-              <span>Retry</span>
+              <span>{t('feed.retry')}</span>
             </button>
           )}
         </div>
@@ -427,7 +427,9 @@ export const VideoGrid: React.FC<VideoGridProps> = ({
                 {shouldShowLoading ? (
                   <span className="inline-flex items-center gap-1.5 text-blue-600 dark:text-blue-400 font-medium">
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    {isSearchActive ? `Searching videos for "${searchQuery}"...` : 'Loading videos...'}
+                    {isSearchActive
+                      ? t('feed.searchingFor', { query: searchQuery })
+                      : t('feed.loadingVideos')}
                   </span>
                 ) : (
                   `${displayedVideos.length} ${displayedVideos.length === 1 ? 'video' : 'videos'}`
@@ -444,7 +446,7 @@ export const VideoGrid: React.FC<VideoGridProps> = ({
                 className="flex items-center gap-2 px-3 py-1.5 text-xs font-semibold text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 rounded-xl transition-colors cursor-pointer"
               >
                 <Trash2 className="w-4 h-4" />
-                <span>Clear History</span>
+                <span>{t('views.clearHistory')}</span>
               </button>
             )}
 
@@ -470,7 +472,7 @@ export const VideoGrid: React.FC<VideoGridProps> = ({
         >
           <span className="inline-flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400 mr-1">
             <Sparkles className="w-3.5 h-3.5 accent-text" />
-            <span>YouTube Filters</span>
+            <span>{t('feed.youtubeFilters')}</span>
           </span>
 
           <select
@@ -534,7 +536,7 @@ export const VideoGrid: React.FC<VideoGridProps> = ({
               }
               className="px-2.5 py-1.5 text-xs font-semibold rounded-lg text-red-600 dark:text-red-400 hover:bg-red-500/10 transition-colors cursor-pointer"
             >
-              Reset filters
+              {t('feed.resetFilters')}
             </button>
           )}
         </div>
@@ -667,12 +669,12 @@ export const VideoGrid: React.FC<VideoGridProps> = ({
                 {isFetchingMore ? (
                   <>
                     <Loader2 className="w-4 h-4 animate-spin accent-text" />
-                    <span>Loading more recommendations...</span>
+                    <span>{t('feed.loadingMore')}</span>
                   </>
                 ) : (
                   <>
                     <Sparkles className="w-4 h-4 text-amber-500" />
-                    <span>Load More Recommendations</span>
+                    <span>{t('feed.loadMore')}</span>
                   </>
                 )}
               </button>
@@ -718,7 +720,7 @@ export const VideoGrid: React.FC<VideoGridProps> = ({
               }}
               className="mb-5 px-4 py-1.5 rounded-full text-xs font-semibold text-white accent-bg cursor-pointer"
             >
-              Reset Filters
+              {t('feed.resetFilters')}
             </button>
           )}
 
@@ -775,7 +777,7 @@ export const VideoGrid: React.FC<VideoGridProps> = ({
                 className="px-4 py-2 accent-bg text-white text-xs font-semibold rounded-full shadow-xs transition-colors inline-flex items-center gap-1.5 cursor-pointer"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
-                <span>Retry</span>
+                <span>{t('feed.retry')}</span>
               </button>
             )}
             <button
@@ -787,7 +789,7 @@ export const VideoGrid: React.FC<VideoGridProps> = ({
               }}
               className="px-5 py-2 bg-gray-200 hover:bg-gray-300 dark:bg-[#282828] dark:hover:bg-[#353535] text-gray-800 dark:text-gray-200 text-xs font-semibold rounded-full shadow-xs transition-colors cursor-pointer"
             >
-              Back to Home Feed
+              {t('feed.backHome')}
             </button>
           </div>
         </div>

@@ -10,6 +10,7 @@ import {
   Clock,
 } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
+import { useLanguage } from '@/context/LanguageContext';
 import { VideoCard } from '@/components/Feed/VideoCard';
 import { VideoCardSkeleton } from '@/components/Feed/VideoCardSkeleton';
 import { Video } from '@/types';
@@ -82,6 +83,7 @@ export const SubscriptionsView: React.FC = () => {
     setCurrentView,
     setSelectedCategory,
   } = useApp();
+  const { t } = useLanguage();
 
   const [activeFilter, setActiveFilter] = useState<string>('all');
   const [selectedChannelFilter, setSelectedChannelFilter] = useState<string | null>(null);
@@ -331,10 +333,10 @@ export const SubscriptionsView: React.FC = () => {
           </div>
           <div>
             <h1 className="text-xl sm:text-2xl font-bold text-gray-900 dark:text-white">
-              Langganan (Subscriptions)
+              {t('views.subscriptionsTitle')}
             </h1>
             <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
-              {subscribedChannels.length} channel diikuti &bull; Video terbaru dan rekomendasi terbaik
+              {t('views.channelsFollowed', { count: subscribedChannels.length })}
             </p>
           </div>
         </div>
@@ -365,7 +367,7 @@ export const SubscriptionsView: React.FC = () => {
               className="inline-flex items-center gap-1.5 text-xs font-semibold px-3.5 py-1.5 rounded-xl accent-bg text-white shadow-xs transition-opacity disabled:opacity-60 cursor-pointer"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${isSyncingAll ? 'animate-spin' : ''}`} />
-              <span>{isSyncingAll ? 'Menyinkronkan...' : 'Sync Upload Terbaru'}</span>
+              <span>{isSyncingAll ? t('views.syncing') : t('views.syncLatestUploads')}</span>
             </button>
           </div>
         )}
@@ -494,13 +496,13 @@ export const SubscriptionsView: React.FC = () => {
               className="flex-1 sm:flex-none px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors shadow-xs"
             >
               <ExternalLink className="w-3.5 h-3.5" />
-              <span>Buka Profil Channel</span>
+              <span>{t('views.openChannelProfile')}</span>
             </button>
             <button
               onClick={() => setSelectedChannelFilter(null)}
               className="px-3 py-2 rounded-xl border border-gray-200 dark:border-[#333] hover:bg-gray-100 dark:hover:bg-[#222] text-xs font-medium text-gray-700 dark:text-gray-300"
             >
-              Reset Filter
+              {t('views.resetFilter')}
             </button>
           </div>
         </div>
@@ -509,9 +511,9 @@ export const SubscriptionsView: React.FC = () => {
       {/* FILTER CHIPS (Semua, Terbaru, Belum Ditonton) */}
       <div className="flex items-center gap-2 overflow-x-auto pb-3 mb-6 scrollbar-none">
         {[
-          { id: 'all', label: 'Semua Video' },
-          { id: 'today', label: 'Terbaru' },
-          { id: 'unwatched', label: 'Belum Ditonton' },
+          { id: 'all', label: t('views.allVideos') },
+          { id: 'today', label: t('views.latest') },
+          { id: 'unwatched', label: t('views.unwatched') },
         ].map((tab) => (
           <button
             key={tab.id}

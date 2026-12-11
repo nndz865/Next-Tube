@@ -26,6 +26,7 @@ import {
   unpackEncryptedSyncToken,
 } from '@/lib/device-sync';
 import { buildQrSvgPath, generateQrMatrix } from '@/lib/qr-svg';
+import { QrCameraScanner } from './QrCameraScanner';
 
 interface DeviceSyncModalProps {
   isOpen: boolean;
@@ -59,6 +60,8 @@ export const DeviceSyncModal: React.FC<DeviceSyncModalProps> = ({ isOpen, onClos
   const [preview, setPreview] = useState<BackupValidationResult | null>(null);
   const [importMode, setImportMode] = useState<'merge' | 'replace'>('merge');
   const [syncApplied, setSyncApplied] = useState<boolean>(false);
+  const [qrScannedNotice, setQrScannedNotice] = useState<boolean>(false);
+  const receivePinInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -367,6 +370,23 @@ export const DeviceSyncModal: React.FC<DeviceSyncModalProps> = ({ isOpen, onClos
               </div>
             )}
 
+            <QrCameraScanner
+              onTokenDetected={(token) => {
+                setIncomingToken(token);
+                setReceiveError(null);
+                setPreview(null);
+                setQrScannedNotice(true);
+                setTimeout(() => receivePinInputRef.current?.focus(), 50);
+              }}
+            />
+
+            {qrScannedNotice && (
+              <div className="p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900/50 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 flex items-center gap-2">
+                <Check className="w-3.5 h-3.5 shrink-0" />
+                <span>{t('sync.qrScanned')}</span>
+              </div>
+            )}
+
             <form onSubmit={handleUnlock} className="space-y-3">
               <div>
                 <div className="flex items-center justify-between mb-1.5">
@@ -401,6 +421,7 @@ export const DeviceSyncModal: React.FC<DeviceSyncModalProps> = ({ isOpen, onClos
                   {t('sync.pinLabel')}
                 </label>
                 <input
+                  ref={receivePinInputRef}
                   type="password"
                   value={receivePin}
                   onChange={(e) => setReceivePin(e.target.value)}

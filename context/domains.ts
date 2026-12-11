@@ -1,6 +1,7 @@
 'use client';
 
 import { useApp } from '@/context/AppContext';
+import { usePlayerPlayback } from '@/context/PlayerPlaybackContext';
 
 /**
  * Focused domain hooks providing modular slices over AppContext so feature modules
@@ -9,19 +10,20 @@ import { useApp } from '@/context/AppContext';
 
 export function usePlayerDomain() {
   const app = useApp();
+  const playback = usePlayerPlayback();
   return {
     activeVideo: app.activeVideo,
     setActiveVideo: app.setActiveVideo,
     playVideoById: app.playVideoById,
     playDirectYouTubeVideo: app.playDirectYouTubeVideo,
-    isPlayerPlaying: app.isPlayerPlaying,
-    setIsPlayerPlaying: app.setIsPlayerPlaying,
-    togglePlayerPlay: app.togglePlayerPlay,
-    playerCurrentTime: app.playerCurrentTime,
-    setPlayerCurrentTime: app.setPlayerCurrentTime,
-    livePlayerTimeRef: app.livePlayerTimeRef,
-    playerDuration: app.playerDuration,
-    setPlayerDuration: app.setPlayerDuration,
+    isPlayerPlaying: playback.isPlayerPlaying,
+    setIsPlayerPlaying: playback.setIsPlayerPlaying,
+    togglePlayerPlay: playback.togglePlayerPlay,
+    playerCurrentTime: playback.playerCurrentTime,
+    setPlayerCurrentTime: playback.setPlayerCurrentTime,
+    livePlayerTimeRef: playback.livePlayerTimeRef,
+    playerDuration: playback.playerDuration,
+    setPlayerDuration: playback.setPlayerDuration,
     isMiniPlayerDismissed: app.isMiniPlayerDismissed,
     dismissMiniPlayer: app.dismissMiniPlayer,
     restoreWatchPage: app.restoreWatchPage,

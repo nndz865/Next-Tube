@@ -26,6 +26,7 @@ import {
   Check,
 } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
+import { useLanguage } from '@/context/LanguageContext';
 import { Video, Channel } from '@/types';
 import { VideoCard } from '@/components/Feed/VideoCard';
 import { parseDurationToSeconds } from '@/lib/library';
@@ -46,6 +47,7 @@ export const ChannelView: React.FC = () => {
     searchYouTube,
     updateChannelInState,
   } = useApp();
+  const { t } = useLanguage();
 
   const [activeTab, setActiveTab] = useState<'home' | 'videos' | 'shorts' | 'live' | 'playlists' | 'about'>('home');
   const [videoSort, setVideoSort] = useState<'latest' | 'popular' | 'oldest'>('latest');
@@ -800,7 +802,7 @@ export const ChannelView: React.FC = () => {
                     onClick={() => toggleSubscribe(channel.id, baseChannel.id)}
                     className="px-4 py-2 text-sm font-semibold text-gray-800 dark:text-gray-200 hover:bg-gray-200 dark:hover:bg-[#333] rounded-l-full transition-colors"
                   >
-                    Subscribed
+                    {t('actions.subscribed')}
                   </button>
                   <div className="h-4 w-px bg-gray-300 dark:bg-gray-600" />
                   <button
@@ -861,7 +863,7 @@ export const ChannelView: React.FC = () => {
                   onClick={() => toggleSubscribe(channel.id, baseChannel.id)}
                   className="px-5 py-2 rounded-full text-sm font-semibold bg-black text-white dark:bg-white dark:text-black hover:opacity-90 active:scale-95 transition-all shadow-xs"
                 >
-                  Subscribe
+                  {t('actions.subscribe')}
                 </button>
               )}
 
@@ -900,7 +902,7 @@ export const ChannelView: React.FC = () => {
                 ) : (
                   <>
                     <Share2 className="w-4 h-4" />
-                    <span>Share</span>
+                    <span>{t('actions.share')}</span>
                   </>
                 )}
               </button>
