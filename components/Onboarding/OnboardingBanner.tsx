@@ -4,6 +4,7 @@ import React, { useState, useSyncExternalStore } from 'react';
 import Link from 'next/link';
 import { Sparkles, X, Shield, FolderHeart, Keyboard } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
+import { useLanguage } from '@/context/LanguageContext';
 
 const STORAGE_KEY = 'nexttube_onboarding_v26_dismissed';
 
@@ -19,6 +20,7 @@ const getServerDismissedSnapshot = () => true;
 
 export const OnboardingBanner: React.FC = () => {
   const { setCurrentView, setIsShortcutsModalOpen, searchQuery } = useApp();
+  const { t } = useLanguage();
   const storedDismissed = useSyncExternalStore(
     emptySubscribe,
     getClientDismissedSnapshot,
@@ -48,12 +50,12 @@ export const OnboardingBanner: React.FC = () => {
         </div>
         <div className="min-w-0">
           <h2 className="text-sm font-bold text-[var(--text-primary)]">
-            Welcome to NextTube — Local-First Video Streaming
+            {t('onboarding.title')}
           </h2>
           <p className="text-xs text-[var(--text-secondary)] mt-0.5 leading-relaxed">
-            No sign-up or tracking required. Your playlists, subscriptions, and playback preferences stay private on this device.{' '}
+            {t('onboarding.subtitle')}{' '}
             <Link href="/privacy" className="accent-text font-semibold hover:underline">
-              Privacy details
+              {t('onboarding.privacyLink')}
             </Link>
           </p>
         </div>
@@ -66,7 +68,7 @@ export const OnboardingBanner: React.FC = () => {
           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--bg-main)] hover:bg-[var(--bg-hover)] border border-[var(--border-default)] text-xs font-semibold text-[var(--text-primary)] transition-colors cursor-pointer"
         >
           <FolderHeart className="w-3.5 h-3.5 accent-text" />
-          <span>Library &amp; Folders</span>
+          <span>{t('onboarding.libraryBtn')}</span>
         </button>
 
         <button
@@ -75,7 +77,7 @@ export const OnboardingBanner: React.FC = () => {
           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--bg-main)] hover:bg-[var(--bg-hover)] border border-[var(--border-default)] text-xs font-semibold text-[var(--text-primary)] transition-colors cursor-pointer"
         >
           <Shield className="w-3.5 h-3.5 text-emerald-500" />
-          <span>SponsorBlock &amp; Theme</span>
+          <span>{t('onboarding.sponsorblockBtn')}</span>
         </button>
 
         <button
@@ -84,13 +86,13 @@ export const OnboardingBanner: React.FC = () => {
           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--bg-main)] hover:bg-[var(--bg-hover)] border border-[var(--border-default)] text-xs font-semibold text-[var(--text-primary)] transition-colors cursor-pointer"
         >
           <Keyboard className="w-3.5 h-3.5 text-blue-500" />
-          <span>Shortcuts (?)</span>
+          <span>{t('onboarding.shortcutsBtn')}</span>
         </button>
 
         <button
           type="button"
           onClick={handleDismiss}
-          aria-label="Dismiss welcome banner"
+          aria-label={t('onboarding.dismissAria')}
           className="p-1.5 rounded-full text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
         >
           <X className="w-4 h-4" />

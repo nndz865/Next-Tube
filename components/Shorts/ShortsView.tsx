@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useApp } from '@/context/AppContext';
+import { useMediaSession } from '@/hooks/useMediaSession';
 import { Video } from '@/types';
 import {
   ThumbsUp,
@@ -87,6 +88,8 @@ export const ShortsView: React.FC = () => {
   const [readyIframes, setReadyIframes] = useState<Record<string, boolean>>({});
   const [resolvedShortOwners, setResolvedShortOwners] = useState<Record<string, Partial<Video>>>({});
   const fetchedShortIdsRef = useRef<Set<string>>(new Set());
+  const inFlightShortIdsRef = useRef<Set<string>>(new Set());
+  const isMountedRef = useRef<boolean>(true);
   // 3-slot warm iframe pool (prev, active, next) for instant swipe playback
   const iframeRefsMap = useRef<Record<number, HTMLIFrameElement | null>>({});
   const activeIndexRef = useRef<number>(activeIndex);
@@ -154,7 +157,9 @@ export const ShortsView: React.FC = () => {
   }, [isPlaying]);
 
   useEffect(() => {
+    isMountedRef.current = true;
     return () => {
+      isMountedRef.current = false;
       if (feedbackTimerRef.current) clearTimeout(feedbackTimerRef.current);
       if (heartTimerRef.current) clearTimeout(heartTimerRef.current);
       if (tapTimeoutRef.current) clearTimeout(tapTimeoutRef.current);
@@ -169,16 +174,22 @@ export const ShortsView: React.FC = () => {
     sendShortPlayerCommand(next ? 'mute' : 'unMute');
   }, [sendShortPlayerCommand]);
 
-  // Sync play/pause via postMessage WITHOUT unmounting or restarting the Shorts iframe
+  // Idempotent play/pause via postMessage WITHOUT unmounting or restarting the Shorts iframe
+  const setShortPlaying = useCallback(
+    (next: boolean) => {
+      isPlayingRef.current = next;
+      setIsPlaying(next);
+      sendShortPlayerCommand(next ? 'playVideo' : 'pauseVideo');
+      setShowPlayStateFeedback(true);
+      if (feedbackTimerRef.current) clearTimeout(feedbackTimerRef.current);
+      feedbackTimerRef.current = setTimeout(() => setShowPlayStateFeedback(false), 650);
+    },
+    [sendShortPlayerCommand]
+  );
+
   const togglePlayPause = useCallback(() => {
-    const next = !isPlayingRef.current;
-    isPlayingRef.current = next;
-    setIsPlaying(next);
-    sendShortPlayerCommand(next ? 'playVideo' : 'pauseVideo');
-    setShowPlayStateFeedback(true);
-    if (feedbackTimerRef.current) clearTimeout(feedbackTimerRef.current);
-    feedbackTimerRef.current = setTimeout(() => setShowPlayStateFeedback(false), 650);
-  }, [sendShortPlayerCommand]);
+    setShortPlaying(!isPlayingRef.current);
+  }, [setShortPlaying]);
 
   // Immediately play the active pre-warmed iframe and pause all neighbors on swipe
   useEffect(() => {
@@ -307,6 +318,20 @@ export const ShortsView: React.FC = () => {
     }
   }, [scrollToIndex]);
 
+  const currentShortForMedia = shorts[activeIndex] || null;
+  useMediaSession({
+    enabled: Boolean(currentShortForMedia),
+    title: currentShortForMedia?.title,
+    artist: currentShortForMedia?.channelTitle,
+    youtubeId: currentShortForMedia?.youtubeId,
+    artworkUrl: currentShortForMedia?.thumbnailUrl,
+    isPlaying,
+    onPlay: () => setShortPlaying(true),
+    onPause: () => setShortPlaying(false),
+    onNextTrack: activeIndex < shorts.length - 1 ? handleNext : undefined,
+    onPreviousTrack: activeIndex > 0 ? handlePrev : undefined,
+  });
+
   // Smooth desktop mouse-wheel & trackpad navigation (1 gesture = 1 Short, fixes mandatory snap-back lock)
   const wheelLockUntilRef = useRef<number>(0);
   const wheelAccumRef = useRef<number>(0);
@@ -412,16 +437,19 @@ export const ShortsView: React.FC = () => {
   const nextShortYtId = shorts[activeIndex + 1]?.youtubeId;
   useEffect(() => {
     const idsToFetch = [activeShortYtId, nextShortYtId].filter(
-      (id): id is string => Boolean(id) && !fetchedShortIdsRef.current.has(id!)
+      (id): id is string =>
+        Boolean(id) &&
+        !fetchedShortIdsRef.current.has(id!) &&
+        !inFlightShortIdsRef.current.has(id!)
     );
     if (idsToFetch.length === 0) return;
 
-    let cancelled = false;
     idsToFetch.forEach((ytId) => {
+      inFlightShortIdsRef.current.add(ytId);
       fetch(`/api/youtube/details?videoId=${encodeURIComponent(ytId)}`)
         .then((res) => (res.ok ? res.json() : null))
         .then((data) => {
-          if (!cancelled && data?.video) {
+          if (isMountedRef.current && data?.video) {
             fetchedShortIdsRef.current.add(ytId);
             setResolvedShortOwners((prev) => ({
               ...prev,
@@ -429,12 +457,11 @@ export const ShortsView: React.FC = () => {
             }));
           }
         })
-        .catch(() => {});
+        .catch(() => {})
+        .finally(() => {
+          inFlightShortIdsRef.current.delete(ytId);
+        });
     });
-
-    return () => {
-      cancelled = true;
-    };
   }, [activeShortYtId, nextShortYtId]);
 
   const handleRefreshShorts = async () => {
@@ -653,6 +680,7 @@ export const ShortsView: React.FC = () => {
                           className="absolute inset-0 w-full h-full object-cover z-0"
                           onError={(e) => {
                             const target = e.currentTarget;
+                            target.onerror = null;
                             if (short.youtubeId && !target.src.includes('hqdefault')) {
                               target.src = `https://i.ytimg.com/vi/${short.youtubeId}/hqdefault.jpg`;
                             }
@@ -748,10 +776,9 @@ export const ShortsView: React.FC = () => {
                           referrerPolicy="no-referrer"
                           onError={(e) => {
                             const target = e.currentTarget;
+                            target.onerror = null;
                             if (short.youtubeId && !target.src.includes('hqdefault')) {
                               target.src = `https://i.ytimg.com/vi/${short.youtubeId}/hqdefault.jpg`;
-                            } else {
-                              target.src = `https://picsum.photos/seed/${encodeURIComponent(short.title || short.id)}/480/854`;
                             }
                           }}
                         />
@@ -860,6 +887,7 @@ export const ShortsView: React.FC = () => {
                             className="w-full h-full object-cover"
                             referrerPolicy="no-referrer"
                             onError={(e) => {
+                              e.currentTarget.onerror = null;
                               e.currentTarget.src = `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(owner.channelTitle || 'YT')}`;
                             }}
                           />
@@ -895,6 +923,7 @@ export const ShortsView: React.FC = () => {
                           className="w-full h-full object-cover"
                           referrerPolicy="no-referrer"
                           onError={(e) => {
+                            e.currentTarget.onerror = null;
                             e.currentTarget.src = `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(owner.channelTitle || 'YT')}`;
                           }}
                         />

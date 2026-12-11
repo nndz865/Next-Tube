@@ -30,8 +30,10 @@ import {
   ArrowUpLeft,
   Keyboard,
   FolderHeart,
+  Languages,
 } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
+import { useLanguage } from '@/context/LanguageContext';
 import { NextTubeLogo } from './NextTubeLogo';
 import { SmoothThumbnail } from '@/components/Feed/SmoothThumbnail';
 
@@ -93,6 +95,7 @@ export const Navbar: React.FC = () => {
     playVideoById,
     isOnline,
   } = useApp();
+  const { locale, toggleLocale, t } = useLanguage();
 
   const [searchInput, setSearchInput] = useState(searchQuery);
   const [isSearchFocused, setIsSearchFocused] = useState(false);
@@ -309,7 +312,7 @@ export const Navbar: React.FC = () => {
                   ref={mobileInputRef}
                   id="navbar-mobile-search-input"
                   type="text"
-                  placeholder="Search any YouTube video..."
+                  placeholder={t('nav.searchMobilePlaceholder')}
                   value={searchInput}
                   onChange={(e) => setSearchInput(e.target.value)}
                   className="w-full bg-transparent text-sm text-white placeholder-gray-400 focus:outline-none"
@@ -490,7 +493,7 @@ export const Navbar: React.FC = () => {
               aria-activedescendant={
                 highlightedIdx >= 0 ? `navbar-search-option-${highlightedIdx}` : undefined
               }
-              placeholder="Search videos, tutorials, channels..."
+              placeholder={t('nav.searchPlaceholder')}
               value={searchInput}
               onFocus={() => {
                 setIsSearchFocused(true);
@@ -942,6 +945,19 @@ export const Navbar: React.FC = () => {
             </div>
           )}
         </div>
+
+        {/* Language Toggle (ID / EN) */}
+        <button
+          id="navbar-language-toggle-btn"
+          type="button"
+          onClick={toggleLocale}
+          title={t('nav.switchLanguage')}
+          aria-label={t('nav.switchLanguage')}
+          className="px-2 py-1.5 rounded-full hover:bg-gray-100 dark:hover:bg-[#272727] text-gray-700 dark:text-gray-200 transition-colors touch-manipulation cursor-pointer inline-flex items-center gap-1 text-xs font-bold uppercase"
+        >
+          <Languages className="w-4 h-4" />
+          <span>{locale}</span>
+        </button>
 
         {/* Theme Toggle (Dark / Light) */}
         <button

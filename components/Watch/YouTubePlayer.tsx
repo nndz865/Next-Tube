@@ -542,6 +542,20 @@ export const YouTubePlayer: React.FC<YouTubePlayerProps> = ({ video, settings, o
       const p = playerRef.current;
       try {
         switch (cmd.type) {
+          case 'play': {
+            if (p && typeof p.playVideo === 'function') {
+              p.playVideo();
+              showHud('Playing');
+            }
+            break;
+          }
+          case 'pause': {
+            if (p && typeof p.pauseVideo === 'function') {
+              p.pauseVideo();
+              showHud('Paused');
+            }
+            break;
+          }
           case 'toggle-play': {
             if (p && typeof p.getPlayerState === 'function') {
               const state = p.getPlayerState();

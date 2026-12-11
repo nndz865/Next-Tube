@@ -10,6 +10,7 @@ import { CategoryBar } from '@/components/Feed/CategoryBar';
 import { VideoGrid } from '@/components/Feed/VideoGrid';
 import { OnboardingBanner } from '@/components/Onboarding/OnboardingBanner';
 import { GlobalShortcuts } from '@/components/Shortcuts/GlobalShortcuts';
+import { FeatureErrorBoundary } from '@/components/common/FeatureErrorBoundary';
 import { useApp } from '@/context/AppContext';
 
 const ViewFallback = () => (
@@ -75,6 +76,9 @@ export default function Home() {
   const {
     activeVideo,
     currentView,
+    setCurrentView,
+    setActiveVideo,
+    setSearchQuery,
     isMiniPlayerDismissed,
     isVoiceModalOpen,
     isUploadModalOpen,
@@ -82,6 +86,12 @@ export default function Home() {
     isLoginModalOpen,
     playlistModalVideo,
   } = useApp();
+
+  const handleReturnHome = () => {
+    setSearchQuery('');
+    setActiveVideo(null);
+    setCurrentView('home');
+  };
 
   const isWatchMode = currentView === 'watch' && activeVideo !== null;
   const isShortsMode = currentView === 'shorts';
@@ -122,46 +132,94 @@ export default function Home() {
 
         {/* Dynamic Content Body */}
         <main
-          className={`flex-1 min-w-0 ${
+          id="main-content"
+          tabIndex={-1}
+          className={`flex-1 min-w-0 focus:outline-none ${
             isShortsMode
               ? 'overflow-hidden pb-13 md:pb-0 h-[calc(100dvh-3.5rem)]'
               : 'pb-16 md:pb-0'
           }`}
         >
           {isWatchMode ? (
-            <div key={`view-watch-${activeVideo?.id}`} className="view-enter">
-              <WatchPage />
-            </div>
+            <FeatureErrorBoundary
+              featureName="Watch Player"
+              resetKey={`watch-${activeVideo?.id}`}
+              onGoHome={handleReturnHome}
+            >
+              <div key={`view-watch-${activeVideo?.id}`} className="view-enter">
+                <WatchPage />
+              </div>
+            </FeatureErrorBoundary>
           ) : isShortsMode ? (
-            <ShortsView />
+            <FeatureErrorBoundary
+              featureName="Shorts"
+              resetKey="shorts"
+              onGoHome={handleReturnHome}
+            >
+              <ShortsView />
+            </FeatureErrorBoundary>
           ) : isSubscriptionsMode ? (
-            <div key="view-subscriptions" className="view-enter">
-              <SubscriptionsView />
-            </div>
+            <FeatureErrorBoundary
+              featureName="Subscriptions"
+              resetKey="subscriptions"
+              onGoHome={handleReturnHome}
+            >
+              <div key="view-subscriptions" className="view-enter">
+                <SubscriptionsView />
+              </div>
+            </FeatureErrorBoundary>
           ) : isLibraryMode ? (
-            <div key="view-library" className="view-enter">
-              <LibraryView />
-            </div>
+            <FeatureErrorBoundary
+              featureName="Library"
+              resetKey="library"
+              onGoHome={handleReturnHome}
+            >
+              <div key="view-library" className="view-enter">
+                <LibraryView />
+              </div>
+            </FeatureErrorBoundary>
           ) : isSettingsMode ? (
-            <div key="view-settings" className="view-enter">
-              <SettingsView />
-            </div>
+            <FeatureErrorBoundary
+              featureName="Settings"
+              resetKey="settings"
+              onGoHome={handleReturnHome}
+            >
+              <div key="view-settings" className="view-enter">
+                <SettingsView />
+              </div>
+            </FeatureErrorBoundary>
           ) : isChannelMode ? (
-            <div key="view-channel" className="view-enter">
-              <ChannelView />
-            </div>
+            <FeatureErrorBoundary
+              featureName="Channel"
+              resetKey="channel"
+              onGoHome={handleReturnHome}
+            >
+              <div key="view-channel" className="view-enter">
+                <ChannelView />
+              </div>
+            </FeatureErrorBoundary>
           ) : (
-            <div key={`view-feed-${currentView}`} className="view-enter">
-              {currentView === 'home' && <CategoryBar />}
-              {currentView === 'home' && <OnboardingBanner />}
-              <VideoGrid />
-            </div>
+            <FeatureErrorBoundary
+              featureName="Video Feed"
+              resetKey={`feed-${currentView}`}
+              onGoHome={handleReturnHome}
+            >
+              <div key={`view-feed-${currentView}`} className="view-enter">
+                {currentView === 'home' && <CategoryBar />}
+                {currentView === 'home' && <OnboardingBanner />}
+                <VideoGrid />
+              </div>
+            </FeatureErrorBoundary>
           )}
         </main>
       </div>
 
       {/* Floating Miniplayer — only mounted/downloaded when actively floating */}
-      {showMiniPlayer && <FloatingMiniPlayer key={activeVideo?.id || 'mini'} />}
+      {showMiniPlayer && (
+        <FeatureErrorBoundary featureName="MiniPlayer" resetKey={activeVideo?.id || 'mini'}>
+          <FloatingMiniPlayer key={activeVideo?.id || 'mini'} />
+        </FeatureErrorBoundary>
+      )}
 
       {/* Mobile Bottom Navigation Bar (hidden on desktop) */}
       <BottomNav />

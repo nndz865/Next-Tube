@@ -30,6 +30,7 @@
     "start": "next start",
     "lint": "eslint .",
     "test": "node --import ./scripts/test-loader.mjs --test tests/nexttube-v26.test.ts",
+    "test:e2e": "playwright test --config=playwright.config.mjs",
     "clean": "next clean"
   },
   "dependencies": {
@@ -44,6 +45,7 @@
     "youtube-sr": "^4.3.12"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.0",
     "@tailwindcss/postcss": "4.1.11",
     "@tailwindcss/typography": "^0.5.19",
     "@types/node": "^20",

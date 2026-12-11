@@ -1,0 +1,58 @@
+import { test, expect } from '@playwright/test';
+
+test.describe('NextTube E2E Critical Flows', () => {
+  test('Health API returns 200 OK with v2.8.0 schema', async ({ request }) => {
+    const res = await request.get('/api/health');
+    expect(res.status()).toBe(200);
+    const body = await res.json();
+    expect(body.status).toBe('ok');
+    expect(body.app).toBe('NextTube');
+    expect(typeof body.version).toBe('string');
+  });
+
+  test('Home shell renders accessible landmarks and toggles ID/EN language', async ({ page }) => {
+    await page.goto('/');
+    await expect(page.locator('#main-content')).toBeVisible();
+
+    const langBtn = page.locator('#navbar-language-toggle-btn');
+    await expect(langBtn).toBeVisible();
+    const initialLang = (await langBtn.textContent())?.trim().toLowerCase();
+    await langBtn.click();
+    const nextLang = (await langBtn.textContent())?.trim().toLowerCase();
+    expect(nextLang).not.toBe(initialLang);
+  });
+
+  test('Library opens E2EE Device Sync modal and generates QR SVG', async ({ page }) => {
+    await page.goto('/?view=library');
+    const syncBtn = page.locator('#library-open-device-sync-btn');
+    await expect(syncBtn).toBeVisible();
+    await syncBtn.click();
+
+    const modal = page.locator('#device-sync-modal');
+    await expect(modal).toBeVisible();
+    await modal.locator('button[type="submit"]').click();
+
+    await expect(modal.locator('svg[aria-label="Encrypted NextTube Sync QR Code"]')).toBeVisible({
+      timeout: 10_000,
+    });
+    await expect(modal.locator('textarea[aria-label="Encrypted sync token"]')).toHaveValue(
+      /^NT-SYNC:v1:/
+    );
+  });
+
+  test('Watch deep-link opens player and interactive transcript panel', async ({ page }) => {
+    await page.goto('/?v=dQw4w9WgXcQ');
+    await expect(page.locator('#watch-transcript-toggle-btn')).toBeVisible();
+    await page.locator('#watch-transcript-toggle-btn').click();
+    await expect(page.locator('#watch-transcript-search-input')).toBeVisible();
+  });
+
+  test('Settings exposes ID/EN language switcher and E2EE Device Sync', async ({ page }) => {
+    await page.goto('/?view=settings');
+    await expect(page.locator('#settings-item-general')).toBeVisible();
+    await page.locator('#settings-item-general').click();
+    await expect(page.locator('#settings-lang-en-btn')).toBeVisible();
+    await page.locator('#settings-lang-en-btn').click();
+    await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+  });
+});

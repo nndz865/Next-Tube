@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { Video } from '@/types';
 import { useDeArrow } from '@/hooks/useDeArrow';
+import { useMediaSession } from '@/hooks/useMediaSession';
 
 type CornerPosition = 'bottom-right' | 'bottom-left' | 'top-right';
 
@@ -38,7 +39,6 @@ export const FloatingMiniPlayer: React.FC = () => {
     restoreWatchPage,
     isPlayerPlaying,
     setIsPlayerPlaying,
-    togglePlayerPlay,
     playerCurrentTime,
     setPlayerCurrentTime,
     livePlayerTimeRef,
@@ -93,14 +93,23 @@ export const FloatingMiniPlayer: React.FC = () => {
     } catch {}
   }, []);
 
+  const handlePlay = useCallback(() => {
+    sendYTCommand('playVideo');
+    setIsPlayerPlaying(true);
+  }, [sendYTCommand, setIsPlayerPlaying]);
+
+  const handlePause = useCallback(() => {
+    sendYTCommand('pauseVideo');
+    setIsPlayerPlaying(false);
+  }, [sendYTCommand, setIsPlayerPlaying]);
+
   const handleTogglePlay = useCallback(() => {
     if (isPlayerPlaying) {
-      sendYTCommand('pauseVideo');
+      handlePause();
     } else {
-      sendYTCommand('playVideo');
+      handlePlay();
     }
-    togglePlayerPlay();
-  }, [isPlayerPlaying, sendYTCommand, togglePlayerPlay]);
+  }, [isPlayerPlaying, handlePause, handlePlay]);
 
   const handleToggleMute = useCallback(() => {
     setIsMuted((prev) => {
@@ -162,7 +171,11 @@ export const FloatingMiniPlayer: React.FC = () => {
     const onPlayerCommand = (e: Event) => {
       const cmd = (e as CustomEvent<{ type: string; value?: number }>).detail;
       if (!cmd) return;
-      if (cmd.type === 'toggle-play') {
+      if (cmd.type === 'play') {
+        handlePlay();
+      } else if (cmd.type === 'pause') {
+        handlePause();
+      } else if (cmd.type === 'toggle-play') {
         handleTogglePlay();
       } else if (cmd.type === 'toggle-mute') {
         handleToggleMute();
@@ -179,6 +192,8 @@ export const FloatingMiniPlayer: React.FC = () => {
     activeVideo,
     currentView,
     isMiniPlayerDismissed,
+    handlePlay,
+    handlePause,
     handleTogglePlay,
     handleToggleMute,
     handleSeekDelta,
@@ -237,8 +252,28 @@ export const FloatingMiniPlayer: React.FC = () => {
     updateWatchProgress,
   ]);
 
+  const isMiniActive = Boolean(activeVideo && currentView !== 'watch' && !isMiniPlayerDismissed);
+
+  useMediaSession({
+    enabled: isMiniActive,
+    title: displayTitle || activeVideo?.title,
+    artist: activeVideo?.channelTitle,
+    youtubeId: activeVideo?.youtubeId,
+    artworkUrl: activeVideo?.thumbnailUrl,
+    isPlaying: isPlayerPlaying,
+    duration: playerDuration,
+    position: playerCurrentTime,
+    playbackRate: playbackPreferences.defaultPlaybackRate,
+    onPlay: handlePlay,
+    onPause: handlePause,
+    onSeekBackward: () => handleSeekDelta(-10),
+    onSeekForward: () => handleSeekDelta(10),
+    onNextTrack: queueVideoIds.length > 0 ? () => consumeNextInQueue() : undefined,
+    onStop: dismissMiniPlayer,
+  });
+
   // If on watch page, no active video, or dismissed, don't show floating player
-  if (!activeVideo || currentView === 'watch' || isMiniPlayerDismissed) {
+  if (!isMiniActive || !activeVideo) {
     return null;
   }
 

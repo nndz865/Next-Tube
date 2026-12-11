@@ -49,6 +49,8 @@ import { ProfileProvider, useProfile } from './ProfileContext';
 
 export type PlayerCommandType =
   | 'toggle-play'
+  | 'play'
+  | 'pause'
   | 'seek-delta'
   | 'seek-to'
   | 'toggle-mute'
