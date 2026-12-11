@@ -62,7 +62,7 @@ jobs:
         run: npm run build
 
       - name: Install Playwright Chromium
-        run: npx --yes @playwright/test@1.51.1 install --with-deps chromium
+        run: npx playwright install --with-deps chromium
 
       - name: Run Playwright E2E Smoke Suite
-        run: npx --yes @playwright/test@1.51.1 test --config=playwright.config.mjs
+        run: npm run test:e2e
