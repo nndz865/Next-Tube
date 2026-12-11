@@ -692,6 +692,7 @@ export const ChannelView: React.FC = () => {
         {channel.banner && !channel.banner.includes('photo-1618005182384') ? (
           /* eslint-disable-next-line @next/next/no-img-element */
           <img
+            key={`banner-${channel.id}-${channel.banner}`}
             src={channel.banner}
             alt={`${channel.title} Banner`}
             className="w-full h-full object-cover transition-opacity duration-300"
@@ -711,7 +712,10 @@ export const ChannelView: React.FC = () => {
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-4 sm:pt-6">
         <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4 sm:gap-6 pb-6 border-b border-gray-200 dark:border-[#272727]">
           {/* Big Channel Avatar */}
-          <div className="relative shrink-0 -mt-12 sm:-mt-16 ring-4 ring-white dark:ring-[#0f0f0f] rounded-full overflow-hidden shadow-xl bg-gray-800">
+          <div
+            key={`avatar-wrap-${channel.id}-${channel.avatar || ''}`}
+            className="relative shrink-0 -mt-12 sm:-mt-16 ring-4 ring-white dark:ring-[#0f0f0f] rounded-full overflow-hidden shadow-xl bg-gray-800"
+          >
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src={channel.avatar || `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(channel.title || 'YT')}&backgroundColor=e11d48,2563eb,d97706`}

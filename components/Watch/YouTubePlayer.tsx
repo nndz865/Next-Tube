@@ -169,6 +169,13 @@ export const YouTubePlayer: React.FC<YouTubePlayerProps> = ({ video, settings, o
     onEndedRef.current = onEnded;
   }, [onEnded]);
 
+  const videoRef = useRef<Video>(video);
+  useEffect(() => {
+    videoRef.current = video;
+  }, [video]);
+
+  const lastGlobalTimePushRef = useRef<number>(0);
+
   const noticeTimerRef = useRef<NodeJS.Timeout | null>(null);
 
   // Format seconds to mm:ss
@@ -287,15 +294,23 @@ export const YouTubePlayer: React.FC<YouTubePlayerProps> = ({ video, settings, o
         // Local state update for smooth player overlay UI
         setPlayerCurrentTime(currentTime);
 
+        const now = Date.now();
+        // Throttled push (~1s) to isolated PlayerPlaybackContext for TranscriptPanel highlight & MediaSession
+        if (now - lastGlobalTimePushRef.current >= 1000) {
+          lastGlobalTimePushRef.current = now;
+          setGlobalCurrentTime(currentTime);
+        }
+
         if (typeof playerRef.current.getDuration === 'function') {
           const dur = playerRef.current.getDuration();
           if (typeof dur === 'number' && dur > 0) {
             setPlayerDuration(dur);
+            setGlobalDuration(dur);
             // Persist real watch progress every ~4 seconds
-            const now = Date.now();
             if (now - lastProgressSavedRef.current > 4000) {
               lastProgressSavedRef.current = now;
-              updateWatchProgress(video.id, currentTime, dur, video);
+              const currentVideo = videoRef.current;
+              updateWatchProgress(currentVideo.id, currentTime, dur, currentVideo);
             }
           }
         }
@@ -329,7 +344,7 @@ export const YouTubePlayer: React.FC<YouTubePlayerProps> = ({ video, settings, o
         // Suppress polling error
       }
     }, 250);
-  }, [updateWatchProgress, video, livePlayerTimeRef]);
+  }, [updateWatchProgress, livePlayerTimeRef, setGlobalCurrentTime, setGlobalDuration]);
 
   const stopPlaybackPolling = useCallback(() => {
     if (pollerRef.current) {
@@ -361,6 +376,12 @@ export const YouTubePlayer: React.FC<YouTubePlayerProps> = ({ video, settings, o
       }
 
       try {
+        if (playerRef.current) {
+          try {
+            playerRef.current.destroy?.();
+          } catch {}
+          playerRef.current = null;
+        }
         loadedVideoIdRef.current = bindKey;
         playerRef.current = new window.YT.Player(iframeElementId, {
           events: {
@@ -412,8 +433,10 @@ export const YouTubePlayer: React.FC<YouTubePlayerProps> = ({ video, settings, o
                   const cur = event.target.getCurrentTime?.();
                   const dur = event.target.getDuration?.() || 0;
                   if (typeof cur === 'number' && cur > 0) {
+                    livePlayerTimeRef.current = cur;
                     setGlobalCurrentTime(cur);
-                    updateWatchProgress(video.id, cur, dur, video);
+                    const currentVideo = videoRef.current;
+                    updateWatchProgress(currentVideo.id, cur, dur, currentVideo);
                   }
                 } catch {}
               } else if (event.data === 0) {
@@ -443,6 +466,13 @@ export const YouTubePlayer: React.FC<YouTubePlayerProps> = ({ video, settings, o
               ) {
                 autoFallbackCountRef.current += 1;
                 loadedVideoIdRef.current = null;
+                stopPlaybackPolling();
+                if (playerRef.current) {
+                  try {
+                    playerRef.current.destroy?.();
+                  } catch {}
+                  playerRef.current = null;
+                }
                 setIsIframeLoaded(false);
                 if (autoFallbackCountRef.current === 1) {
                   setUseStandardDomain(false);
@@ -512,7 +542,7 @@ export const YouTubePlayer: React.FC<YouTubePlayerProps> = ({ video, settings, o
       if (readyPollTimer) clearInterval(readyPollTimer);
     };
   }, [
-    video,
+    video.youtubeId,
     iframeElementId,
     embedMode,
     embedAttempt,
@@ -578,7 +608,9 @@ export const YouTubePlayer: React.FC<YouTubePlayerProps> = ({ video, settings, o
               const dur = p.getDuration?.() || 0;
               const next = Math.max(0, dur > 0 ? Math.min(dur, cur + cmd.value) : cur + cmd.value);
               p.seekTo?.(next, true);
+              livePlayerTimeRef.current = next;
               setPlayerCurrentTime(next);
+              setGlobalCurrentTime(next);
               showHud(cmd.value > 0 ? `+${cmd.value}s` : `${cmd.value}s`);
             }
             break;
@@ -599,7 +631,9 @@ export const YouTubePlayer: React.FC<YouTubePlayerProps> = ({ video, settings, o
                   '*'
                 );
               }
+              livePlayerTimeRef.current = target;
               setPlayerCurrentTime(target);
+              setGlobalCurrentTime(target);
               showHud(`Jump to ${formatChapterTimestamp(target)}`);
             }
             break;
@@ -639,7 +673,7 @@ export const YouTubePlayer: React.FC<YouTubePlayerProps> = ({ video, settings, o
 
     window.addEventListener('nexttube-player-command', onPlayerCommand);
     return () => window.removeEventListener('nexttube-player-command', onPlayerCommand);
-  }, [showHud]);
+  }, [showHud, livePlayerTimeRef, setGlobalCurrentTime]);
 
   const handleOpenDocumentPiP = useCallback(async () => {
     if (typeof window === 'undefined') return;
@@ -685,6 +719,13 @@ export const YouTubePlayer: React.FC<YouTubePlayerProps> = ({ video, settings, o
     setPlayerErrorCode(null);
     setIsIframeLoaded(false);
     loadedVideoIdRef.current = null;
+    stopPlaybackPolling();
+    if (playerRef.current) {
+      try {
+        playerRef.current.destroy?.();
+      } catch {}
+      playerRef.current = null;
+    }
     if (switchDomain) {
       setUseStandardDomain((prev) => {
         const next = !prev;
@@ -699,7 +740,7 @@ export const YouTubePlayer: React.FC<YouTubePlayerProps> = ({ video, settings, o
     setEmbedAttempt((prev) => prev + 1);
   };
 
-  // Clean up timer, poller, and preserve playback position to global context on unmount
+  // Clean up timer, poller, and preserve playback position to global context ONLY on unmount
   useEffect(() => {
     return () => {
       if (playerRef.current) {
@@ -710,7 +751,8 @@ export const YouTubePlayer: React.FC<YouTubePlayerProps> = ({ video, settings, o
             if (typeof finalTime === 'number' && !isNaN(finalTime) && finalTime > 0) {
               livePlayerTimeRef.current = finalTime;
               setGlobalCurrentTime(finalTime);
-              updateWatchProgress(video.id, finalTime, finalDur, video);
+              const currentVideo = videoRef.current;
+              updateWatchProgress(currentVideo.id, finalTime, finalDur, currentVideo);
             }
           }
           playerRef.current.destroy?.();
@@ -721,7 +763,7 @@ export const YouTubePlayer: React.FC<YouTubePlayerProps> = ({ video, settings, o
       if (hudTimerRef.current) clearTimeout(hudTimerRef.current);
       if (pollerRef.current) clearInterval(pollerRef.current);
     };
-  }, [setGlobalCurrentTime, livePlayerTimeRef, updateWatchProgress, video]);
+  }, [setGlobalCurrentTime, livePlayerTimeRef, updateWatchProgress]);
 
   const activeCategoriesCount = segments.filter(
     (s) => settings.categories[s.category] ?? false
