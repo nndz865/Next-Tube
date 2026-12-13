@@ -1,6 +1,6 @@
-// NextTube Service Worker v3 — Controlled Updates, Offline Shell, and Bounded Runtime Cache
-const STATIC_CACHE = 'nexttube-static-v3';
-const RUNTIME_CACHE = 'nexttube-runtime-v3';
+// NextTube Service Worker v4 — Controlled Updates, Offline Shell, and Bounded Runtime Cache
+const STATIC_CACHE = 'nexttube-static-v4';
+const RUNTIME_CACHE = 'nexttube-runtime-v4';
 const MAX_RUNTIME_ENTRIES = 80;
 
 const STATIC_ASSETS = [
@@ -102,7 +102,7 @@ self.addEventListener('message', (event) => {
         event.ports[0].postMessage({
           staticCount: staticKeys.length,
           runtimeCount: runtimeKeys.length,
-          version: 'v3',
+          version: 'v4',
         });
       })()
     );
@@ -115,10 +115,11 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
 
-  // Never intercept API routes or third-party video/media hosts
+  // Never intercept API routes, hashed Next.js dynamic chunks, or third-party video/media hosts
   if (
     url.origin !== self.location.origin ||
     url.pathname.startsWith('/api/') ||
+    url.pathname.startsWith('/_next/static/chunks/') ||
     url.hostname.includes('youtube.com') ||
     url.hostname.includes('googlevideo.com') ||
     url.hostname.includes('ytimg.com') ||

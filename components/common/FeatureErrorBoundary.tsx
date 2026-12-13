@@ -15,9 +15,23 @@ interface FeatureErrorBoundaryInnerProps {
   children: React.ReactNode;
 }
 
+const CHUNK_RELOAD_GUARD_KEY = 'nexttube_chunk_reload_ts';
+
+function isChunkLoadError(error: unknown): boolean {
+  const name = error instanceof Error ? error.name : '';
+  const msg = error instanceof Error ? error.message : String(error || '');
+  return (
+    name === 'ChunkLoadError' ||
+    /Loading (?:CSS )?chunk [\w-]+ failed/i.test(msg) ||
+    /Failed to fetch dynamically imported module/i.test(msg) ||
+    /Importing a module script failed/i.test(msg)
+  );
+}
+
 interface FeatureErrorBoundaryState {
   hasError: boolean;
   errorMessage: string;
+  isChunkError: boolean;
 }
 
 class FeatureErrorBoundaryClass extends React.Component<
@@ -26,21 +40,44 @@ class FeatureErrorBoundaryClass extends React.Component<
 > {
   constructor(props: FeatureErrorBoundaryInnerProps) {
     super(props);
-    this.state = { hasError: false, errorMessage: '' };
+    this.state = { hasError: false, errorMessage: '', isChunkError: false };
   }
 
   static getDerivedStateFromError(error: unknown): FeatureErrorBoundaryState {
     const message =
       error instanceof Error ? error.message : 'Unexpected rendering error';
-    return { hasError: true, errorMessage: message };
+    return {
+      hasError: true,
+      errorMessage: message,
+      isChunkError: isChunkLoadError(error),
+    };
   }
 
   componentDidCatch(error: unknown, info: React.ErrorInfo): void {
     console.error(`[NextTube ErrorBoundary:${this.props.featureName}]`, error, info.componentStack);
+
+    // Self-heal once when a stale tab hits a ChunkLoadError right after a new deployment
+    if (isChunkLoadError(error) && typeof window !== 'undefined') {
+      try {
+        const lastReloadRaw = window.sessionStorage.getItem(CHUNK_RELOAD_GUARD_KEY);
+        const lastReload = lastReloadRaw ? Number(lastReloadRaw) : 0;
+        const now = Date.now();
+        if (!Number.isFinite(lastReload) || now - lastReload > 15_000) {
+          window.sessionStorage.setItem(CHUNK_RELOAD_GUARD_KEY, String(now));
+          window.location.reload();
+        }
+      } catch {
+        // Ignore storage restrictions and let user click Reload manually
+      }
+    }
   }
 
   handleRetry = () => {
-    this.setState({ hasError: false, errorMessage: '' });
+    if (this.state.isChunkError && typeof window !== 'undefined') {
+      window.location.reload();
+      return;
+    }
+    this.setState({ hasError: false, errorMessage: '', isChunkError: false });
   };
 
   render() {
