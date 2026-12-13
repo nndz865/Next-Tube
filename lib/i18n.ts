@@ -188,6 +188,15 @@ export const TRANSLATIONS = {
     'cmd.searchYouTube': 'Cari "{query}" di YouTube',
     'cmd.noResults': 'Tidak ada perintah yang cocok.',
     'cmd.hintKeys': '↑↓ pilih • Enter buka • Esc tutup',
+
+    // Live Chat Replay
+    'livechat.replayTitle': 'Live Chat Replay',
+    'livechat.liveTitle': 'Live Chat',
+    'livechat.autoScroll': 'Gulir otomatis mengikuti video',
+    'livechat.waitingSync': 'Putar video untuk menampilkan pesan chat sesuai timestamp...',
+    'livechat.loadingMore': 'Memuat pesan chat berikutnya...',
+    'livechat.syncedHint': 'Tersinkronisasi dengan waktu video',
+    'livechat.loadMore': 'Muat Lagi',
   },
   en: {
     // Navigation & Chrome
@@ -373,6 +382,15 @@ export const TRANSLATIONS = {
     'cmd.searchYouTube': 'Search "{query}" on YouTube',
     'cmd.noResults': 'No matching commands found.',
     'cmd.hintKeys': '↑↓ navigate • Enter select • Esc close',
+
+    // Live Chat Replay
+    'livechat.replayTitle': 'Live Chat Replay',
+    'livechat.liveTitle': 'Live Chat',
+    'livechat.autoScroll': 'Auto-scroll with video',
+    'livechat.waitingSync': 'Play the video to see chat messages synced to this timestamp...',
+    'livechat.loadingMore': 'Loading more chat messages...',
+    'livechat.syncedHint': 'Synced with video playback time',
+    'livechat.loadMore': 'Load More',
   },
 } as const;
 
