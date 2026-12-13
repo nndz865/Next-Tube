@@ -33,6 +33,7 @@ import {
   Lock,
   Unlock,
   QrCode,
+  BarChart3,
 } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
 import { useLanguage } from '@/context/LanguageContext';
@@ -68,8 +69,9 @@ import { getStorageUsageReport, StorageEstimateReport } from '@/lib/indexedDB';
 import { VideoCard } from '@/components/Feed/VideoCard';
 import { SmoothThumbnail } from '@/components/Feed/SmoothThumbnail';
 import { DeviceSyncModal } from '@/components/Library/DeviceSyncModal';
+import { WatchStatsPanel } from '@/components/Library/WatchStatsPanel';
 
-type LibraryTab = 'playlists' | 'smart' | 'all' | 'tools';
+type LibraryTab = 'playlists' | 'smart' | 'all' | 'insights' | 'tools';
 
 const FOLDER_COLORS = ['#ef4444', '#3b82f6', '#10b981', '#8b5cf6', '#f59e0b', '#ec4899'];
 
@@ -662,6 +664,7 @@ export const LibraryView: React.FC = () => {
           { id: 'playlists' as LibraryTab, label: t('views.playlistsFolders'), icon: ListVideo },
           { id: 'smart' as LibraryTab, label: `${t('views.smartCollections')} (${smartCollections.length})`, icon: Sparkles },
           { id: 'all' as LibraryTab, label: `${t('views.allLocalVideos')} (${allLibraryVideos.length})`, icon: Filter },
+          { id: 'insights' as LibraryTab, label: t('insights.tab'), icon: BarChart3 },
           {
             id: 'tools' as LibraryTab,
             label:
@@ -1596,6 +1599,9 @@ export const LibraryView: React.FC = () => {
           </section>
         </div>
       )}
+      {/* TAB 4: LOCAL WATCH INSIGHTS */}
+      {activeTab === 'insights' && <WatchStatsPanel />}
+
       {isDeviceSyncOpen && (
         <DeviceSyncModal
           isOpen={isDeviceSyncOpen}
