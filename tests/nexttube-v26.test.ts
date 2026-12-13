@@ -76,6 +76,12 @@ import {
   formatWatchHoursEn,
 } from '@/lib/watch-stats';
 import {
+  DEFAULT_CONTENT_FILTER_SETTINGS,
+  filterBlockedVideos,
+  normalizeContentFilterSettings,
+  shouldHideVideo,
+} from '@/lib/content-filter';
+import {
   encodeYouTubeSearchSp,
   parseInnerTubeCommentsPayload,
   parseInnerTubeChannelPlaylistsPayload,
@@ -1422,4 +1428,88 @@ test('Local Watch Insights computes watch time, completion rate, top channels & 
   assert.equal(insights.topChannels[0].videosWatched, 2);
   assert.equal(insights.topCategories[0].category, 'Tech');
   assert.equal(insights.topCategories[0].percentage, 67);
+});
+
+test('Content Blocker normalizes keywords/channels and filters matching videos cleanly', () => {
+  const settings = normalizeContentFilterSettings({
+    enabled: true,
+    blockedKeywords: ['  Spoiler  ', 'spoiler', 'CLICKBAIT'],
+    blockedChannelIds: ['UC_BLOCKED'],
+    hideShortsFromHome: true,
+  });
+  assert.equal(settings.blockedKeywords.length, 2);
+  assert.equal(settings.hideShortsFromHome, true);
+
+  const sampleVideos = [
+    {
+      id: 'v1',
+      youtubeId: '11111111111',
+      title: 'Huge Ending Spoiler Explained!',
+      description: '',
+      channelTitle: 'Movie Guy',
+      channelId: 'UC_OK',
+      channelAvatar: '',
+      subscriberCount: '',
+      verified: false,
+      thumbnailUrl: '',
+      views: 100,
+      likes: 10,
+      dislikes: 0,
+      uploadedAt: '',
+      duration: '5:00',
+      category: 'Film',
+      tags: [],
+      commentsCount: 0,
+    },
+    {
+      id: 'v2',
+      youtubeId: '22222222222',
+      title: 'Clean TypeScript Tutorial',
+      description: '',
+      channelTitle: 'Blocked Channel',
+      channelId: 'UC_BLOCKED',
+      channelAvatar: '',
+      subscriberCount: '',
+      verified: false,
+      thumbnailUrl: '',
+      views: 100,
+      likes: 10,
+      dislikes: 0,
+      uploadedAt: '',
+      duration: '8:00',
+      category: 'Tech',
+      tags: [],
+      commentsCount: 0,
+    },
+    {
+      id: 'v3',
+      youtubeId: '33333333333',
+      title: 'Next.js 15 Architecture Guide',
+      description: '',
+      channelTitle: 'Good Dev',
+      channelId: 'UC_GOOD',
+      channelAvatar: '',
+      subscriberCount: '',
+      verified: true,
+      thumbnailUrl: '',
+      views: 500,
+      likes: 50,
+      dislikes: 0,
+      uploadedAt: '',
+      duration: '12:00',
+      category: 'Tech',
+      tags: [],
+      commentsCount: 0,
+    },
+  ];
+
+  assert.equal(shouldHideVideo(sampleVideos[0], settings), true);
+  assert.equal(shouldHideVideo(sampleVideos[1], settings), true);
+  assert.equal(shouldHideVideo(sampleVideos[2], settings), false);
+  assert.equal(shouldHideVideo(sampleVideos[0], DEFAULT_CONTENT_FILTER_SETTINGS), false);
+
+  const result = filterBlockedVideos(sampleVideos, settings);
+  assert.equal(result.hiddenCount, 2);
+  assert.equal(result.visible.length, 1);
+  assert.equal(result.visible[0].id, 'v3');
 });

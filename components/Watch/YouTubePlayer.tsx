@@ -405,7 +405,7 @@ export const YouTubePlayer: React.FC<YouTubePlayerProps> = ({
       try {
         if (playerRef.current) {
           try {
-            playerRef.current.destroy?.();
+            playerRef.current.stopVideo?.();
           } catch {}
           playerRef.current = null;
         }
@@ -496,7 +496,7 @@ export const YouTubePlayer: React.FC<YouTubePlayerProps> = ({
                 stopPlaybackPolling();
                 if (playerRef.current) {
                   try {
-                    playerRef.current.destroy?.();
+                    playerRef.current.stopVideo?.();
                   } catch {}
                   playerRef.current = null;
                 }
@@ -749,7 +749,7 @@ export const YouTubePlayer: React.FC<YouTubePlayerProps> = ({
     stopPlaybackPolling();
     if (playerRef.current) {
       try {
-        playerRef.current.destroy?.();
+        playerRef.current.stopVideo?.();
       } catch {}
       playerRef.current = null;
     }
@@ -782,7 +782,7 @@ export const YouTubePlayer: React.FC<YouTubePlayerProps> = ({
               updateWatchProgress(currentVideo.id, finalTime, finalDur, currentVideo);
             }
           }
-          playerRef.current.destroy?.();
+          playerRef.current.stopVideo?.();
         } catch {}
         playerRef.current = null;
       }

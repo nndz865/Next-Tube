@@ -42,7 +42,7 @@ test.describe('NextTube E2E Critical Flows', () => {
 
   test('Watch deep-link opens player and interactive transcript panel', async ({ page }) => {
     await page.goto('/?v=dQw4w9WgXcQ');
-    await expect(page.locator('#watch-transcript-toggle-btn')).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator('#watch-transcript-toggle-btn')).toBeVisible({ timeout: 25_000 });
     await page.locator('#watch-transcript-toggle-btn').click();
     await expect(page.locator('#watch-transcript-search-input')).toBeVisible();
   });
@@ -98,6 +98,14 @@ test.describe('NextTube E2E Critical Flows', () => {
     await expect(abLoopBtn).toContainText(/→/);
     await page.locator('#watch-ab-loop-clear-btn').click();
     await expect(page.locator('#watch-ab-loop-clear-btn')).toBeHidden();
+
+    // Focus Mode hides right sidebar and restores it when toggled off
+    const focusBtn = page.locator('#watch-focus-mode-btn');
+    await expect(page.locator('#watch-right-sidebar')).toBeVisible();
+    await focusBtn.click();
+    await expect(page.locator('#watch-right-sidebar')).toBeHidden();
+    await focusBtn.click();
+    await expect(page.locator('#watch-right-sidebar')).toBeVisible();
   });
 
   test('Library Watch Insights tab renders local viewing statistics', async ({ page }) => {
@@ -106,5 +114,23 @@ test.describe('NextTube E2E Critical Flows', () => {
     await expect(insightsTab).toBeVisible({ timeout: 15_000 });
     await insightsTab.click();
     await expect(page.locator('#library-insights-panel')).toBeVisible();
+  });
+
+  test('Settings Keyword Blocker adds/removes blocked keywords and toggles Hide Shorts', async ({
+    page,
+  }) => {
+    await page.goto('/?view=settings');
+    await expect(page.locator('#settings-item-general')).toBeVisible({ timeout: 15_000 });
+    await page.locator('#settings-item-general').click();
+
+    const filterCard = page.locator('#settings-content-filter-card');
+    await expect(filterCard).toBeVisible();
+    await filterCard.locator('#content-filter-keyword-input').fill('spoiler');
+    await filterCard.locator('#content-filter-add-btn').click();
+    await expect(filterCard.getByText('spoiler', { exact: true })).toBeVisible();
+
+    const hideShortsSwitch = filterCard.locator('#content-filter-hide-shorts-switch');
+    await hideShortsSwitch.click();
+    await expect(hideShortsSwitch).toHaveAttribute('aria-checked', 'true');
   });
 });

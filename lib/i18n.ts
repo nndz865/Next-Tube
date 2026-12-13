@@ -221,6 +221,22 @@ export const TRANSLATIONS = {
     'insights.topChannels': 'Channel Terfavorit',
     'insights.topCategories': 'Kategori Teratas',
     'insights.empty': 'Tonton beberapa video terlebih dahulu untuk melihat statistik tontonan lokal Anda.',
+    'insights.allNotesTitle': 'Semua Catatan Video Tersimpan',
+    'insights.notesCount': '{count} catatan tersimpan',
+
+    // Focus Mode
+    'focus.label': 'Mode Fokus',
+    'focus.active': 'Fokus Aktif',
+    'focus.title': 'Mode Fokus — sembunyikan rekomendasi & komentar agar bebas distraksi',
+
+    // Content Filter
+    'filter.title': 'Blokir Kata Kunci & Filter Konten',
+    'filter.desc': 'Sembunyikan video dengan kata kunci tertentu (spoiler/clickbait) dan rak Shorts di Beranda secara lokal.',
+    'filter.placeholder': 'Tambah kata kunci blokir (mis. spoiler, drama)...',
+    'filter.addBtn': 'Blokir',
+    'filter.hideShorts': 'Sembunyikan rak Shorts di Beranda',
+    'filter.hiddenBadge': '{count} video disembunyikan oleh filter konten',
+    'filter.reset': 'Reset Filter',
   },
   en: {
     // Navigation & Chrome
@@ -439,6 +455,22 @@ export const TRANSLATIONS = {
     'insights.topChannels': 'Top Channels',
     'insights.topCategories': 'Top Categories',
     'insights.empty': 'Watch a few videos first to see your private local viewing statistics.',
+    'insights.allNotesTitle': 'All Saved Video Notes',
+    'insights.notesCount': '{count} saved notes',
+
+    // Focus Mode
+    'focus.label': 'Focus Mode',
+    'focus.active': 'Focus On',
+    'focus.title': 'Focus Mode — hide recommendations & comments for distraction-free viewing',
+
+    // Content Filter
+    'filter.title': 'Keyword Blocker & Content Filter',
+    'filter.desc': 'Locally hide videos matching blocked keywords (spoilers/clickbait) and optionally hide the Home Shorts shelf.',
+    'filter.placeholder': 'Add blocked keyword (e.g. spoiler, drama)...',
+    'filter.addBtn': 'Block',
+    'filter.hideShorts': 'Hide Shorts shelf on Home feed',
+    'filter.hiddenBadge': '{count} videos hidden by content filter',
+    'filter.reset': 'Reset Filter',
   },
 } as const;
 
