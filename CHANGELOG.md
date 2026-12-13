@@ -2,6 +2,13 @@
 
 All notable changes to NextTube are documented in this file.
 
+## [2.10.0] — A-B Segment Loop, Local Watch Insights & Live Chat Filter
+### New Features
+- **A-B Segment Loop (`ABLoopControl`, `lib/ab-loop.ts`)**: Mark Point A and Point B directly on `WatchPage` to repeat any video segment seamlessly with cooldown-guarded seek-back in `YouTubePlayer`.
+- **Local Watch Insights (`WatchStatsPanel`, `lib/watch-stats.ts`)**: Privacy-first analytics tab in `LibraryView` displaying estimated watch time, videos watched, completion rate, top 5 channels, and top categories computed 100% locally in the browser.
+- **Live Chat Replay Search & Filter**: Instant keyword search and `All / Super Chats / Owner-Mod` filter chips inside `LiveChatReplayPanel`.
+- **Expanded Verification**: `26/26` unit tests and `8/8` Playwright Chromium E2E browser tests.
+
 ## [2.9.0] — Live Chat Replay, Sleep Timer, Timestamped Video Notes & Command Palette
 ### New Features
 - **Live Chat Replay (`/api/youtube/live-chat`, `LiveChatReplayPanel`, `lib/live-chat.ts`)**: Authentic YouTube Live Chat & Live Chat Replay synchronized to video playback time (`O(log n)` binary-search window), with auto-pagination, seek-sync, clickable timestamps, Super Chat & Membership highlights, and Owner/Moderator/Member badges (auto-hides on non-live videos).

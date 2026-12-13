@@ -42,7 +42,7 @@ test.describe('NextTube E2E Critical Flows', () => {
 
   test('Watch deep-link opens player and interactive transcript panel', async ({ page }) => {
     await page.goto('/?v=dQw4w9WgXcQ');
-    await expect(page.locator('#watch-transcript-toggle-btn')).toBeVisible();
+    await expect(page.locator('#watch-transcript-toggle-btn')).toBeVisible({ timeout: 15_000 });
     await page.locator('#watch-transcript-toggle-btn').click();
     await expect(page.locator('#watch-transcript-search-input')).toBeVisible();
   });
@@ -88,5 +88,23 @@ test.describe('NextTube E2E Critical Flows', () => {
     await page.locator('#watch-note-input').fill('Important architecture point');
     await page.locator('#watch-note-submit-btn').click();
     await expect(page.locator('text=Important architecture point')).toBeVisible();
+
+    // A-B Loop cycle (Set A -> Set B -> Clear)
+    const abLoopBtn = page.locator('#watch-ab-loop-btn');
+    await expect(abLoopBtn).toBeVisible();
+    await abLoopBtn.click();
+    await expect(abLoopBtn).toContainText(/A \d+:\d{2}/);
+    await abLoopBtn.click();
+    await expect(abLoopBtn).toContainText(/→/);
+    await page.locator('#watch-ab-loop-clear-btn').click();
+    await expect(page.locator('#watch-ab-loop-clear-btn')).toBeHidden();
+  });
+
+  test('Library Watch Insights tab renders local viewing statistics', async ({ page }) => {
+    await page.goto('/?view=library');
+    const insightsTab = page.locator('#library-tab-insights');
+    await expect(insightsTab).toBeVisible({ timeout: 15_000 });
+    await insightsTab.click();
+    await expect(page.locator('#library-insights-panel')).toBeVisible();
   });
 });

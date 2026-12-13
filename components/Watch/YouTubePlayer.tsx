@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState, useCallback, useSyncExternalStore }
 import { Video, SponsorSegment, SponsorBlockSettings } from '@/types';
 import { SponsorBlockService, CATEGORY_LABELS } from '@/lib/sponsorblock';
 import { formatChapterTimestamp } from '@/lib/chapters';
+import { ABLoopState, EMPTY_AB_LOOP, shouldLoopBackToA } from '@/lib/ab-loop';
 import { useApp } from '@/context/AppContext';
 import { usePlayerPlayback } from '@/context/PlayerPlaybackContext';
 import {
@@ -52,6 +53,7 @@ interface YouTubePlayerProps {
   video: Video;
   settings: SponsorBlockSettings;
   onEnded?: () => void;
+  abLoop?: ABLoopState;
 }
 
 interface SkipNotice {
@@ -70,7 +72,12 @@ declare global {
   }
 }
 
-export const YouTubePlayer: React.FC<YouTubePlayerProps> = ({ video, settings, onEnded }) => {
+export const YouTubePlayer: React.FC<YouTubePlayerProps> = ({
+  video,
+  settings,
+  onEnded,
+  abLoop,
+}) => {
   const {
     playbackPreferences,
     updateWatchProgress,
@@ -174,7 +181,13 @@ export const YouTubePlayer: React.FC<YouTubePlayerProps> = ({ video, settings, o
     videoRef.current = video;
   }, [video]);
 
+  const abLoopRef = useRef<ABLoopState>(abLoop || EMPTY_AB_LOOP);
+  useEffect(() => {
+    abLoopRef.current = abLoop || EMPTY_AB_LOOP;
+  }, [abLoop]);
+
   const lastGlobalTimePushRef = useRef<number>(0);
+  const lastAbLoopSeekRef = useRef<number>(0);
 
   const noticeTimerRef = useRef<NodeJS.Timeout | null>(null);
 
@@ -324,6 +337,20 @@ export const YouTubePlayer: React.FC<YouTubePlayerProps> = ({ video, settings, o
           if (lastSeg && (currentTime < lastSeg.segment[0] - 2 || currentTime > lastSeg.segment[1] + 2)) {
             lastSkippedUUIDRef.current = null;
           }
+        }
+
+        // A-B Segment Loop check (with 800ms cooldown to prevent double-seek stutter)
+        const activeLoop = abLoopRef.current;
+        if (
+          shouldLoopBackToA(currentTime, activeLoop) &&
+          activeLoop.startSec !== null &&
+          now - lastAbLoopSeekRef.current > 800
+        ) {
+          lastAbLoopSeekRef.current = now;
+          playerRef.current.seekTo(activeLoop.startSec, true);
+          livePlayerTimeRef.current = activeLoop.startSec;
+          setPlayerCurrentTime(activeLoop.startSec);
+          return;
         }
 
         // SponsorBlock skip evaluation

@@ -197,6 +197,30 @@ export const TRANSLATIONS = {
     'livechat.loadingMore': 'Memuat pesan chat berikutnya...',
     'livechat.syncedHint': 'Tersinkronisasi dengan waktu video',
     'livechat.loadMore': 'Muat Lagi',
+    'livechat.searchPlaceholder': 'Cari pesan chat...',
+    'livechat.filterAll': 'Semua',
+    'livechat.filterSuperchat': 'Super Chat',
+    'livechat.filterHighlight': 'Owner/Mod',
+    'livechat.noMatch': 'Tidak ada pesan chat yang cocok dengan filter.',
+
+    // A-B Loop
+    'abloop.label': 'A-B Loop',
+    'abloop.setA': 'Tandai A',
+    'abloop.setB': 'Tandai B',
+    'abloop.clear': 'Hapus Loop',
+    'abloop.title': 'Ulangi Segmen A → B',
+
+    // Watch Insights
+    'insights.tab': 'Statistik Lokal',
+    'insights.title': 'Statistik & Kebiasaan Tontonan Lokal',
+    'insights.privacyBadge': '100% Lokal di Browser',
+    'insights.watchTime': 'Estimasi Waktu Tonton',
+    'insights.videosWatched': 'Video Ditonton',
+    'insights.completionRate': 'Tingkat Selesai',
+    'insights.savedItems': 'Koleksi & Langganan',
+    'insights.topChannels': 'Channel Terfavorit',
+    'insights.topCategories': 'Kategori Teratas',
+    'insights.empty': 'Tonton beberapa video terlebih dahulu untuk melihat statistik tontonan lokal Anda.',
   },
   en: {
     // Navigation & Chrome
@@ -391,6 +415,30 @@ export const TRANSLATIONS = {
     'livechat.loadingMore': 'Loading more chat messages...',
     'livechat.syncedHint': 'Synced with video playback time',
     'livechat.loadMore': 'Load More',
+    'livechat.searchPlaceholder': 'Search chat messages...',
+    'livechat.filterAll': 'All',
+    'livechat.filterSuperchat': 'Super Chats',
+    'livechat.filterHighlight': 'Owner/Mod',
+    'livechat.noMatch': 'No chat messages match the current filter.',
+
+    // A-B Loop
+    'abloop.label': 'A-B Loop',
+    'abloop.setA': 'Set A',
+    'abloop.setB': 'Set B',
+    'abloop.clear': 'Clear Loop',
+    'abloop.title': 'Repeat Segment A → B',
+
+    // Watch Insights
+    'insights.tab': 'Watch Insights',
+    'insights.title': 'Local Watch Statistics & Insights',
+    'insights.privacyBadge': '100% Local in Browser',
+    'insights.watchTime': 'Est. Watch Time',
+    'insights.videosWatched': 'Videos Watched',
+    'insights.completionRate': 'Completion Rate',
+    'insights.savedItems': 'Library & Subs',
+    'insights.topChannels': 'Top Channels',
+    'insights.topCategories': 'Top Categories',
+    'insights.empty': 'Watch a few videos first to see your private local viewing statistics.',
   },
 } as const;
 

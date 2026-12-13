@@ -64,6 +64,18 @@ import {
   parseLiveChatReplayPayload,
 } from '@/lib/live-chat';
 import {
+  EMPTY_AB_LOOP,
+  formatLoopRange,
+  isValidABLoop,
+  normalizeABLoop,
+  shouldLoopBackToA,
+} from '@/lib/ab-loop';
+import {
+  computeLocalWatchInsights,
+  formatWatchHours,
+  formatWatchHoursEn,
+} from '@/lib/watch-stats';
+import {
   encodeYouTubeSearchSp,
   parseInnerTubeCommentsPayload,
   parseInnerTubeChannelPlaylistsPayload,
@@ -1303,4 +1315,111 @@ test('Live Chat Replay parsers extract continuation, text, Super Chat, membershi
   // Verify deduplicating merge
   const merged = mergeLiveChatMessages(page.messages, [page.messages[0]]);
   assert.equal(merged.length, 3);
+});
+
+test('A-B Loop normalizes bounds, formats ranges, and detects loop-back trigger', () => {
+  assert.equal(isValidABLoop(EMPTY_AB_LOOP), false);
+  const onlyA = normalizeABLoop(12, null);
+  assert.equal(onlyA.startSec, 12);
+  assert.equal(onlyA.active, false);
+  assert.equal(formatLoopRange(onlyA), 'A 0:12');
+
+  const ab = normalizeABLoop(12, 28);
+  assert.equal(isValidABLoop(ab), true);
+  assert.equal(formatLoopRange(ab), '0:12 → 0:28');
+  assert.equal(shouldLoopBackToA(27.5, ab), false);
+  assert.equal(shouldLoopBackToA(27.9, ab), true);
+
+  // Enforces minimum 2-second loop window if B <= A
+  const clamped = normalizeABLoop(30, 30);
+  assert.equal(clamped.startSec, 30);
+  assert.equal(clamped.endSec, 32);
+  assert.equal(clamped.active, true);
+});
+
+test('Local Watch Insights computes watch time, completion rate, top channels & categories', () => {
+  assert.equal(formatWatchHours(3720), '1j 2m');
+  assert.equal(formatWatchHoursEn(3720), '1h 2m');
+
+  const insights = computeLocalWatchInsights({
+    historyVideoIds: ['yt-a', 'yt-b', 'yt-c'],
+    likedVideoIds: ['yt-a'],
+    watchLaterIds: ['yt-b'],
+    subscribedChannelIds: ['UC1'],
+    playlists: [],
+    savedVideosMap: {
+      'yt-a': {
+        id: 'yt-a',
+        youtubeId: 'aaaaaaaaaaa',
+        title: 'Video A',
+        description: '',
+        channelTitle: 'Tech Alpha',
+        channelId: 'UC1',
+        channelAvatar: '',
+        subscriberCount: '',
+        verified: true,
+        thumbnailUrl: '',
+        views: 100,
+        likes: 10,
+        dislikes: 0,
+        uploadedAt: '',
+        duration: '10:00',
+        category: 'Tech',
+        tags: [],
+        commentsCount: 0,
+      },
+      'yt-b': {
+        id: 'yt-b',
+        youtubeId: 'bbbbbbbbbbb',
+        title: 'Video B',
+        description: '',
+        channelTitle: 'Tech Alpha',
+        channelId: 'UC1',
+        channelAvatar: '',
+        subscriberCount: '',
+        verified: true,
+        thumbnailUrl: '',
+        views: 200,
+        likes: 20,
+        dislikes: 0,
+        uploadedAt: '',
+        duration: '5:00',
+        category: 'Tech',
+        tags: [],
+        commentsCount: 0,
+      },
+      'yt-c': {
+        id: 'yt-c',
+        youtubeId: 'ccccccccccc',
+        title: 'Video C',
+        description: '',
+        channelTitle: 'Music Beta',
+        channelId: 'UC2',
+        channelAvatar: '',
+        subscriberCount: '',
+        verified: false,
+        thumbnailUrl: '',
+        views: 300,
+        likes: 30,
+        dislikes: 0,
+        uploadedAt: '',
+        duration: '4:00',
+        category: 'Music',
+        tags: [],
+        commentsCount: 0,
+      },
+    },
+    watchProgressMap: {
+      'yt-a': { videoId: 'yt-a', currentTime: 540, duration: 600, updatedAt: 1 },
+      'yt-b': { videoId: 'yt-b', currentTime: 100, duration: 300, updatedAt: 2 },
+    },
+  });
+
+  assert.equal(insights.totalVideosWatched, 3);
+  assert.equal(insights.completedVideosCount, 1);
+  assert.equal(insights.completionRatePct, 33);
+  assert.equal(insights.topChannels[0].channelTitle, 'Tech Alpha');
+  assert.equal(insights.topChannels[0].videosWatched, 2);
+  assert.equal(insights.topCategories[0].category, 'Tech');
+  assert.equal(insights.topCategories[0].percentage, 67);
 });

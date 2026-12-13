@@ -38,8 +38,10 @@ import { YouTubePlayer } from './YouTubePlayer';
 import { TranscriptPanel } from './TranscriptPanel';
 import { VideoNotesPanel } from './VideoNotesPanel';
 import { SleepTimerControl } from './SleepTimerControl';
+import { ABLoopControl } from './ABLoopControl';
 import { LiveChatReplayPanel } from './LiveChatReplayPanel';
 import { SleepTimerState } from '@/lib/sleep-timer';
+import { ABLoopState, EMPTY_AB_LOOP } from '@/lib/ab-loop';
 import { Video } from '@/types';
 import { useDeArrow } from '@/hooks/useDeArrow';
 import { useMediaSession } from '@/hooks/useMediaSession';
@@ -252,6 +254,7 @@ export const WatchPage: React.FC = () => {
 
   const [sleepTimer, setSleepTimer] = useState<SleepTimerState>({ mode: 'off', endsAt: null });
   const [sleepExpiredNotice, setSleepExpiredNotice] = useState(false);
+  const [abLoop, setAbLoop] = useState<ABLoopState>(EMPTY_AB_LOOP);
 
   const { title: watchVideoTitle } = useDeArrow(activeVideo);
   const [isDescExpanded, setIsDescExpanded] = useState(false);
@@ -787,7 +790,13 @@ export const WatchPage: React.FC = () => {
           </span>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
+          <ABLoopControl
+            loopState={abLoop}
+            getCurrentTime={() => livePlayerTimeRef.current || playerCurrentTime || 0}
+            onChange={setAbLoop}
+          />
+
           <SleepTimerControl
             timerState={sleepTimer}
             onChange={(next) => {
@@ -858,6 +867,7 @@ export const WatchPage: React.FC = () => {
               video={activeVideo}
               settings={sponsorBlockSettings}
               onEnded={handleVideoEnded}
+              abLoop={abLoop}
             />
           </div>
 
