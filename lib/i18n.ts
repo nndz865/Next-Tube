@@ -237,6 +237,14 @@ export const TRANSLATIONS = {
     'filter.hideShorts': 'Sembunyikan rak Shorts di Beranda',
     'filter.hiddenBadge': '{count} video disembunyikan oleh filter konten',
     'filter.reset': 'Reset Filter',
+    'filter.muteChannel': 'Sembunyikan Channel',
+    'filter.mutedChannels': 'Channel Dibisukan',
+
+    // Timestamp Share & Ambient Mode
+    'watch.copyTimeLink': 'Salin di {time}',
+    'watch.copiedTimeLink': 'Link {time} disalin!',
+    'ambient.label': 'Ambient',
+    'ambient.title': 'Cahaya ambien halus di belakang pemutar video',
   },
   en: {
     // Navigation & Chrome
@@ -471,6 +479,14 @@ export const TRANSLATIONS = {
     'filter.hideShorts': 'Hide Shorts shelf on Home feed',
     'filter.hiddenBadge': '{count} videos hidden by content filter',
     'filter.reset': 'Reset Filter',
+    'filter.muteChannel': 'Hide Channel',
+    'filter.mutedChannels': 'Muted Channels',
+
+    // Timestamp Share & Ambient Mode
+    'watch.copyTimeLink': 'Copy at {time}',
+    'watch.copiedTimeLink': 'Copied {time} link!',
+    'ambient.label': 'Ambient',
+    'ambient.title': 'Subtle cinema ambient glow behind the video player',
   },
 } as const;
 

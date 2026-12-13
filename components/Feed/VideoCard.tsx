@@ -1,9 +1,11 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { CheckCircle2, Clock, Share2, MoreVertical, Play, ListPlus, ListEnd, ListStart, Check } from 'lucide-react';
+import { CheckCircle2, Clock, Share2, MoreVertical, Play, ListPlus, ListEnd, ListStart, Check, EyeOff } from 'lucide-react';
 import { Video } from '@/types';
 import { useApp } from '@/context/AppContext';
+import { useLanguage } from '@/context/LanguageContext';
+import { useContentFilter } from '@/hooks/useContentFilter';
 import { useDeArrow } from '@/hooks/useDeArrow';
 import { formatCompactViews } from '@/lib/youtube-views';
 import { SmoothThumbnail } from './SmoothThumbnail';
@@ -125,6 +127,8 @@ const VideoCardComponent: React.FC<VideoCardProps> = ({ video, priority = false 
     addToQueue,
     playNextInQueue,
   } = useApp();
+  const { t } = useLanguage();
+  const { blockChannel } = useContentFilter();
 
   const { title: displayTitle, thumbnailUrl: displayThumbnail } = useDeArrow(video);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
@@ -437,6 +441,19 @@ const VideoCardComponent: React.FC<VideoCardProps> = ({ video, priority = false 
               >
                 <Share2 className="w-3.5 h-3.5" />
                 <span>Share Video</span>
+              </button>
+
+              <button
+                id={`menu-mute-channel-${video.id}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  blockChannel(video.channelTitle || video.channelId);
+                  setIsMenuOpen(false);
+                }}
+                className="w-full px-3 py-2 text-left text-xs text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 flex items-center gap-2.5 border-t border-[var(--border-default)] mt-1 pt-2 cursor-pointer"
+              >
+                <EyeOff className="w-3.5 h-3.5" />
+                <span>{t('filter.muteChannel')}</span>
               </button>
             </div>
           )}

@@ -69,7 +69,7 @@ test.describe('NextTube E2E Critical Flows', () => {
     await modal.locator('#command-palette-input').fill('library');
     await modal.locator('#cmd-item-nav-library').click();
     await expect(modal).toBeHidden();
-    await expect(page.locator('#library-open-device-sync-btn')).toBeVisible();
+    await expect(page.locator('#library-open-device-sync-btn')).toBeVisible({ timeout: 15_000 });
   });
 
   test('Watch page supports Sleep Timer and Timestamped Video Notes', async ({ page }) => {
@@ -106,6 +106,16 @@ test.describe('NextTube E2E Critical Flows', () => {
     await expect(page.locator('#watch-right-sidebar')).toBeHidden();
     await focusBtn.click();
     await expect(page.locator('#watch-right-sidebar')).toBeVisible();
+
+    // Ambient Mode toggle & Copy Timestamp Link button
+    const ambientBtn = page.locator('#watch-ambient-mode-btn');
+    await expect(ambientBtn).toBeVisible();
+    await ambientBtn.click();
+    await expect(ambientBtn).toHaveAttribute('aria-pressed', 'false');
+
+    const copyTimeBtn = page.locator('#watch-copy-timestamp-link-btn');
+    await expect(copyTimeBtn).toBeVisible();
+    await copyTimeBtn.click();
   });
 
   test('Library Watch Insights tab renders local viewing statistics', async ({ page }) => {

@@ -1513,3 +1513,23 @@ test('Content Blocker normalizes keywords/channels and filters matching videos c
   assert.equal(result.visible.length, 1);
   assert.equal(result.visible[0].id, 'v3');
 });
+
+test('URL deep-link parser and builder support ?t= timestamp seconds and h/m/s notation', async () => {
+  const { parseUrlState, parseUrlTimestamp, buildAppUrl } = await import('@/lib/url-state');
+  assert.equal(parseUrlTimestamp('42'), 42);
+  assert.equal(parseUrlTimestamp('1m30s'), 90);
+  assert.equal(parseUrlTimestamp('1h2m3s'), 3723);
+  assert.equal(parseUrlTimestamp('-5'), undefined);
+  assert.equal(parseUrlTimestamp('abc'), undefined);
+
+  const parsed = parseUrlState('?v=dQw4w9WgXcQ&t=2m15s');
+  assert.equal(parsed.videoId, 'dQw4w9WgXcQ');
+  assert.equal(parsed.startTimeSeconds, 135);
+
+  const built = buildAppUrl({
+    currentView: 'watch',
+    activeVideoYoutubeId: 'dQw4w9WgXcQ',
+    startTimeSeconds: 135.8,
+  });
+  assert.equal(built, '/?v=dQw4w9WgXcQ&t=135');
+});

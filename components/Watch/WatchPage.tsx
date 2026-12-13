@@ -30,6 +30,8 @@ import {
   X,
   Tv,
   Focus,
+  Link2,
+  Check,
 } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
 import { usePlayerPlayback } from '@/context/PlayerPlaybackContext';
@@ -56,6 +58,8 @@ import {
 import { Surface } from '@/components/common';
 import { PLAYBACK_RATES } from '@/lib/shortcuts';
 import { extractVideoChapters, parseTimestampToSeconds } from '@/lib/chapters';
+import { buildAppUrl } from '@/lib/url-state';
+import { formatNoteTimestamp } from '@/lib/video-notes';
 
 const viewsNumberFormatter = new Intl.NumberFormat();
 
@@ -264,6 +268,16 @@ export const WatchPage: React.FC = () => {
       return false;
     }
   });
+  const [isAmbientEnabled, setIsAmbientEnabled] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return true;
+    try {
+      const saved = window.localStorage.getItem('nexttube_ambient_mode');
+      return saved === null ? true : saved === '1';
+    } catch {
+      return true;
+    }
+  });
+  const [copiedTimestampLabel, setCopiedTimestampLabel] = useState<string | null>(null);
 
   const toggleFocusMode = () => {
     setIsFocusMode((prev) => {
@@ -273,6 +287,36 @@ export const WatchPage: React.FC = () => {
       } catch {}
       return next;
     });
+  };
+
+  const toggleAmbientMode = () => {
+    setIsAmbientEnabled((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('nexttube_ambient_mode', next ? '1' : '0');
+      } catch {}
+      return next;
+    });
+  };
+
+  const handleCopyTimestampLink = async () => {
+    if (!activeVideo) return;
+    const secs = Math.max(0, Math.floor(livePlayerTimeRef.current || playerCurrentTime || 0));
+    const relUrl = buildAppUrl({
+      currentView: 'watch',
+      activeVideoYoutubeId: activeVideo.youtubeId,
+      startTimeSeconds: secs > 0 ? secs : undefined,
+    });
+    const fullUrl =
+      typeof window !== 'undefined' ? `${window.location.origin}${relUrl}` : relUrl;
+    const label = formatNoteTimestamp(secs);
+    try {
+      await navigator.clipboard.writeText(fullUrl);
+    } catch {
+      // Clipboard API may be unavailable in non-HTTPS contexts
+    }
+    setCopiedTimestampLabel(label);
+    window.setTimeout(() => setCopiedTimestampLabel(null), 2500);
   };
 
   const { title: watchVideoTitle } = useDeArrow(activeVideo);
@@ -842,6 +886,22 @@ export const WatchPage: React.FC = () => {
           </button>
 
           <button
+            id="watch-ambient-mode-btn"
+            type="button"
+            onClick={toggleAmbientMode}
+            title={t('ambient.title')}
+            aria-pressed={isAmbientEnabled}
+            className={`hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold border transition-colors cursor-pointer ${
+              isAmbientEnabled
+                ? 'accent-soft-bg accent-text accent-border'
+                : 'bg-[var(--bg-main)] hover:bg-[var(--bg-hover)] text-gray-700 dark:text-gray-200 border-[var(--border-default)]'
+            }`}
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>{t('ambient.label')}</span>
+          </button>
+
+          <button
             id="watch-theater-mode-btn"
             type="button"
             onClick={toggleTheaterMode}
@@ -896,7 +956,15 @@ export const WatchPage: React.FC = () => {
       >
         {/* MAIN COLUMN: Video Player & Details */}
         <div className={isFocusMode ? 'flex-1 min-w-0 max-w-5xl mx-auto w-full' : 'flex-1 min-w-0'}>
-          <div className={isTheaterMode ? 'w-full max-w-[1600px] mx-auto mb-2' : 'w-full'}>
+          <div className={`relative ${isTheaterMode ? 'w-full max-w-[1600px] mx-auto mb-2' : 'w-full'}`}>
+            {isAmbientEnabled && activeVideo.thumbnailUrl && (
+              <div
+                id="watch-ambient-glow"
+                aria-hidden="true"
+                className="hidden dark:block motion-reduce:hidden pointer-events-none absolute -inset-4 -z-10 rounded-3xl opacity-35 blur-3xl scale-105 bg-cover bg-center transition-opacity duration-500"
+                style={{ backgroundImage: `url(${activeVideo.thumbnailUrl})` }}
+              />
+            )}
             <YouTubePlayer
               key={activeVideo.id}
               video={activeVideo}
@@ -1019,6 +1087,30 @@ export const WatchPage: React.FC = () => {
               >
                 <Share2 className="w-4 h-4" />
                 <span>{t('actions.share')}</span>
+              </button>
+
+              {/* Copy Timestamp Link */}
+              <button
+                id="watch-copy-timestamp-link-btn"
+                type="button"
+                onClick={() => void handleCopyTimestampLink()}
+                className="flex items-center gap-1.5 px-3 py-2 rounded-full bg-gray-100 dark:bg-[#272727] hover:bg-gray-200 dark:hover:bg-[#333] border border-gray-200 dark:border-[#383838] text-xs font-semibold text-gray-800 dark:text-gray-200 transition-colors cursor-pointer tabular-nums shrink-0"
+              >
+                {copiedTimestampLabel ? (
+                  <>
+                    <Check className="w-3.5 h-3.5 text-emerald-500" />
+                    <span className="text-emerald-600 dark:text-emerald-400">
+                      {t('watch.copiedTimeLink', { time: copiedTimestampLabel })}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <Link2 className="w-3.5 h-3.5" />
+                    <span>
+                      {t('watch.copyTimeLink', { time: formatNoteTimestamp(playerCurrentTime) })}
+                    </span>
+                  </>
+                )}
               </button>
 
               {/* Save / Watch Later */}
