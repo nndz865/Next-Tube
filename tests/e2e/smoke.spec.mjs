@@ -55,4 +55,38 @@ test.describe('NextTube E2E Critical Flows', () => {
     await page.locator('#settings-lang-en-btn').click();
     await expect(page.locator('html')).toHaveAttribute('lang', 'en');
   });
+
+  test('Command Palette opens via Ctrl+K, filters commands, and navigates to Library', async ({
+    page,
+  }) => {
+    await page.goto('/');
+    await expect(page.locator('#main-content')).toBeVisible();
+
+    await page.keyboard.press('Control+k');
+    const modal = page.locator('#command-palette-modal');
+    await expect(modal).toBeVisible();
+
+    await modal.locator('#command-palette-input').fill('library');
+    await modal.locator('#cmd-item-nav-library').click();
+    await expect(modal).toBeHidden();
+    await expect(page.locator('#library-open-device-sync-btn')).toBeVisible();
+  });
+
+  test('Watch page supports Sleep Timer and Timestamped Video Notes', async ({ page }) => {
+    await page.goto('/?v=dQw4w9WgXcQ');
+
+    // Sleep timer activation
+    const sleepBtn = page.locator('#watch-sleep-timer-btn');
+    await expect(sleepBtn).toBeVisible({ timeout: 15_000 });
+    await sleepBtn.click();
+    await expect(page.locator('#watch-sleep-timer-menu')).toBeVisible();
+    await page.locator('#sleep-preset-15').click();
+    await expect(sleepBtn).toContainText(/\d{2}:\d{2}/);
+
+    // Timestamped video note creation
+    await page.locator('#watch-notes-toggle-btn').click();
+    await page.locator('#watch-note-input').fill('Important architecture point');
+    await page.locator('#watch-note-submit-btn').click();
+    await expect(page.locator('text=Important architecture point')).toBeVisible();
+  });
 });

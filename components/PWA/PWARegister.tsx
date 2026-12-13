@@ -120,8 +120,10 @@ export const PWARegister = () => {
 
     // 1. Service Worker registration + update detection UX
     if ('serviceWorker' in navigator) {
+      const hadController = Boolean(navigator.serviceWorker.controller);
       const onControllerChange = () => {
-        if (refreshingRef.current) return;
+        // Only reload when upgrading from an existing SW controller, never on first-time SW install/claim
+        if (!hadController || refreshingRef.current) return;
         refreshingRef.current = true;
         window.location.reload();
       };

@@ -2,6 +2,13 @@
 
 All notable changes to NextTube are documented in this file.
 
+## [2.9.0] — Sleep Timer, Timestamped Video Notes & Command Palette
+### New Features
+- **Sleep Timer (`SleepTimerControl` & `lib/sleep-timer.ts`)**: Countdown presets (`15m`, `30m`, `45m`, `60m`) and *End of Current Video* mode on `WatchPage`, with live countdown badge, `+5m` extend, automatic playback pause, and Autoplay Next / Queue suppression upon expiry.
+- **Timestamped Video Notes (`VideoNotesPanel` & `lib/video-notes.ts`)**: Local-first IndexedDB notes attached to exact video timestamps with 1-click seek, inline edit/delete, and clickable YouTube Markdown (`.md`) export.
+- **Command Palette (`CommandPalette`, `Ctrl+K` / `Cmd+K`)**: Accessible lazy-loaded quick launcher (`role="dialog"`, focus restoration, keyboard navigation) to jump between views, toggle theme/language, access playlists and recent searches, or search YouTube directly.
+- **Expanded Verification**: Added unit tests for Video Notes & Sleep Timer (`23/23` total) and Playwright E2E tests for Command Palette, Sleep Timer, and Timestamped Notes (`7/7` total).
+
 ## [2.8.0] — Performance Architecture, Interactive Transcripts, E2EE Device Sync & Full i18n
 ### Performance & Architecture
 - Isolated high-frequency playback tick state (`playerCurrentTime`, `playerDuration`, `isPlayerPlaying`, `livePlayerTimeRef`) out of `AppContext` into a dedicated dual-context `PlayerPlaybackContext`, eliminating 1–4Hz global re-renders across non-player views (`Navbar`, `Sidebar`, `VideoGrid`, `CommentSection`).
