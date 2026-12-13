@@ -581,6 +581,10 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
                 commentsCount: 0,
               };
               setActiveVideo(initialVid);
+              if (urlState.startTimeSeconds && urlState.startTimeSeconds > 0) {
+                livePlayerTimeRef.current = urlState.startTimeSeconds;
+                setPlayerCurrentTime(urlState.startTimeSeconds);
+              }
               setHistoryVideoIds((prev) => [initialVid.id, ...prev.filter((h) => h !== initialVid.id)]);
               setSavedVideosMap((prev) => (prev[initialVid.id] ? prev : { ...prev, [initialVid.id]: initialVid }));
               setIsMiniPlayerDismissed(false);
@@ -633,7 +637,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     return () => {
       isCancelled = true;
     };
-  }, [setIsPlayerPlaying]);
+  }, [setIsPlayerPlaying, livePlayerTimeRef, setPlayerCurrentTime]);
 
   // Save changes to IndexedDB when user updates state
   useEffect(() => {

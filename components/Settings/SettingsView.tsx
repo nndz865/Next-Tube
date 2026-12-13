@@ -149,6 +149,7 @@ export const SettingsView: React.FC = () => {
     updateContentFilter,
     addBlockedKeyword,
     removeBlockedKeyword,
+    unblockChannel,
     resetContentFilter,
   } = useContentFilter();
 
@@ -535,7 +536,9 @@ export const SettingsView: React.FC = () => {
                     </p>
                   </div>
                 </div>
-                {(contentFilter.blockedKeywords.length > 0 || contentFilter.hideShortsFromHome) && (
+                {(contentFilter.blockedKeywords.length > 0 ||
+                  contentFilter.blockedChannelIds.length > 0 ||
+                  contentFilter.hideShortsFromHome) && (
                   <button
                     type="button"
                     onClick={resetContentFilter}
@@ -592,6 +595,32 @@ export const SettingsView: React.FC = () => {
                       </button>
                     </span>
                   ))}
+                </div>
+              )}
+
+              {contentFilter.blockedChannelIds.length > 0 && (
+                <div className="space-y-1.5 pt-1">
+                  <p className="text-[11px] font-semibold text-gray-500 dark:text-gray-400">
+                    {t('filter.mutedChannels')} ({contentFilter.blockedChannelIds.length})
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {contentFilter.blockedChannelIds.map((ch) => (
+                      <span
+                        key={ch}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-red-500/10 border border-red-500/20 text-red-600 dark:text-red-400"
+                      >
+                        <span>{ch}</span>
+                        <button
+                          type="button"
+                          onClick={() => unblockChannel(ch)}
+                          aria-label={`Unmute ${ch}`}
+                          className="hover:text-red-700 dark:hover:text-red-300 cursor-pointer"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
                 </div>
               )}
 

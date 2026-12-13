@@ -2,6 +2,13 @@
 
 All notable changes to NextTube are documented in this file.
 
+## [2.12.0] — 1-Click Channel Mute, Timestamp Deep Links & Ambient Cinema Glow
+### New Features
+- **1-Click Channel Mute (`VideoCard`, `SettingsView`, `useContentFilter`)**: Hide any unwanted channel directly from the video card menu (`Hide Channel`) and manage/unmute muted channels inside `Settings → General → Content Filter`.
+- **Timestamp Deep Links (`?v=...&t=...`) & 1-Click Copy Current Time (`WatchPage`, `lib/url-state.ts`)**: Parse integer and `1h2m3s` `?t=` parameters on initial deep-link load, and copy a shareable timestamped NextTube link in 1 click via `#watch-copy-timestamp-link-btn`.
+- **Ambient Cinema Glow (`WatchPage`)**: Subtle GPU-accelerated ambient glow behind the video player in Dark Mode (`#watch-ambient-mode-btn`, persisted locally).
+- **Expanded Verification**: `28/28` unit tests and `9/9` Playwright Chromium E2E browser tests.
+
 ## [2.11.0] — Content Blocker, Watch Focus Mode & Global Video Notes Hub
 ### New Features
 - **Keyword Blocker & Content Filter (`lib/content-filter.ts`, `hooks/useContentFilter.ts`)**: Locally block videos matching custom keywords (anti-spoiler / anti-clickbait) or muted channels across Home, Trending, and Search, plus an option to hide the Shorts shelf on Home (`Settings → General`).

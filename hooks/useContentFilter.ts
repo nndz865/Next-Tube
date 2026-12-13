@@ -89,6 +89,27 @@ export function useContentFilter() {
     });
   }, []);
 
+  const blockChannel = useCallback((channelKey: string) => {
+    const clean = channelKey.trim().slice(0, 80);
+    if (!clean) return;
+    const current = getClientSnapshot();
+    if (current.blockedChannelIds.some((c) => c.toLowerCase() === clean.toLowerCase())) return;
+    persistSettings({
+      ...current,
+      blockedChannelIds: [...current.blockedChannelIds, clean],
+    });
+  }, []);
+
+  const unblockChannel = useCallback((channelKey: string) => {
+    const current = getClientSnapshot();
+    persistSettings({
+      ...current,
+      blockedChannelIds: current.blockedChannelIds.filter(
+        (c) => c.toLowerCase() !== channelKey.toLowerCase()
+      ),
+    });
+  }, []);
+
   const resetContentFilter = useCallback(() => {
     persistSettings(DEFAULT_CONTENT_FILTER_SETTINGS);
   }, []);
@@ -98,6 +119,8 @@ export function useContentFilter() {
     updateContentFilter: updateSettings,
     addBlockedKeyword,
     removeBlockedKeyword,
+    blockChannel,
+    unblockChannel,
     resetContentFilter,
   };
 }

@@ -2,10 +2,33 @@ import type { PageView } from '@/types';
 
 export interface ParsedUrlState {
   videoId?: string;
+  startTimeSeconds?: number;
   searchQuery?: string;
   channel?: string;
   view?: PageView;
   category?: string;
+}
+
+export function parseUrlTimestamp(raw: string | null | undefined): number | undefined {
+  if (!raw) return undefined;
+  const trimmed = raw.trim().toLowerCase();
+  if (!trimmed) return undefined;
+
+  if (/^\d+$/.test(trimmed)) {
+    const secs = parseInt(trimmed, 10);
+    return Number.isFinite(secs) && secs > 0 && secs <= 86_400 ? secs : undefined;
+  }
+
+  const hms = trimmed.match(/^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s?)?$/);
+  if (hms && (hms[1] || hms[2] || hms[3])) {
+    const h = hms[1] ? parseInt(hms[1], 10) : 0;
+    const m = hms[2] ? parseInt(hms[2], 10) : 0;
+    const s = hms[3] ? parseInt(hms[3], 10) : 0;
+    const total = h * 3600 + m * 60 + s;
+    return Number.isFinite(total) && total > 0 && total <= 86_400 ? total : undefined;
+  }
+
+  return undefined;
 }
 
 const ALLOWED_VIEWS = new Set<PageView>([
@@ -37,6 +60,10 @@ export function parseUrlState(search: string): ParsedUrlState {
     const cleanV = rawV.replace(/^yt-/, '').trim();
     if (YOUTUBE_ID_RE.test(cleanV)) {
       result.videoId = cleanV;
+      const startSec = parseUrlTimestamp(params.get('t'));
+      if (startSec) {
+        result.startTimeSeconds = startSec;
+      }
       return result;
     }
   }
@@ -72,6 +99,7 @@ export function parseUrlState(search: string): ParsedUrlState {
 export interface BuildUrlInput {
   currentView: PageView;
   activeVideoYoutubeId?: string | null;
+  startTimeSeconds?: number;
   searchQuery?: string;
   activeChannelParam?: string | null;
   selectedCategory?: string;
@@ -87,6 +115,13 @@ export function buildAppUrl(input: BuildUrlInput, pathname = '/'): string {
     const cleanId = input.activeVideoYoutubeId.replace(/^yt-/, '').trim();
     if (cleanId) {
       params.set('v', cleanId);
+      if (
+        typeof input.startTimeSeconds === 'number' &&
+        Number.isFinite(input.startTimeSeconds) &&
+        input.startTimeSeconds > 0
+      ) {
+        params.set('t', String(Math.floor(input.startTimeSeconds)));
+      }
     }
   } else if (input.currentView === 'channel' && input.activeChannelParam) {
     params.set('channel', input.activeChannelParam.trim());
