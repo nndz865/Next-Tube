@@ -57,6 +57,13 @@ import {
   isSleepTimerExpired,
 } from '@/lib/sleep-timer';
 import {
+  extractLiveChatContinuationFromNext,
+  formatOffsetMs,
+  getVisibleReplayMessages,
+  mergeLiveChatMessages,
+  parseLiveChatReplayPayload,
+} from '@/lib/live-chat';
+import {
   encodeYouTubeSearchSp,
   parseInnerTubeCommentsPayload,
   parseInnerTubeChannelPlaylistsPayload,
@@ -1159,4 +1166,141 @@ test('Sleep timer helpers compute expiry, extend safely, and format remaining co
   assert.equal(formatRemainingTime(0), '00:00');
   assert.equal(formatRemainingTime(65_000), '01:05');
   assert.equal(formatRemainingTime(3_665_000), '1:01:05');
+});
+
+test('Live Chat Replay parsers extract continuation, text, Super Chat, membership, badges & sync window', () => {
+  assert.equal(formatOffsetMs(0), '0:00');
+  assert.equal(formatOffsetMs(95_000), '1:35');
+  assert.equal(formatOffsetMs(3_661_000), '1:01:01');
+
+  const nextFixture = {
+    contents: {
+      twoColumnWatchNextResults: {
+        conversationBar: {
+          liveChatRenderer: {
+            isReplay: true,
+            header: {
+              liveChatHeaderRenderer: {
+                viewSelector: {
+                  sortFilterSubMenuRenderer: {
+                    subMenuItems: [
+                      {
+                        title: 'Top chat replay',
+                        continuation: { reloadContinuationData: { continuation: 'TOP_TOKEN' } },
+                      },
+                      {
+                        title: 'Live chat replay',
+                        continuation: { reloadContinuationData: { continuation: 'LIVE_REPLAY_TOKEN' } },
+                      },
+                    ],
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+  };
+
+  const extracted = extractLiveChatContinuationFromNext(nextFixture);
+  assert.equal(extracted.isReplay, true);
+  assert.equal(extracted.continuation, 'LIVE_REPLAY_TOKEN');
+
+  const replayFixture = {
+    continuationContents: {
+      liveChatContinuation: {
+        continuations: [
+          { liveChatReplayContinuationData: { continuation: 'NEXT_REPLAY_TOKEN_2' } },
+          { playerSeekContinuationData: { continuation: 'SEEK_REPLAY_TOKEN' } },
+        ],
+        actions: [
+          {
+            replayChatItemAction: {
+              videoOffsetTimeMsec: '12000',
+              actions: [
+                {
+                  addChatItemAction: {
+                    item: {
+                      liveChatTextMessageRenderer: {
+                        id: 'msg-1',
+                        authorName: { simpleText: 'CreatorMod' },
+                        authorPhoto: { thumbnails: [{ url: 'https://yt3.ggpht.com/a1.jpg' }] },
+                        authorBadges: [
+                          { liveChatAuthorBadgeRenderer: { icon: { iconType: 'MODERATOR' } } },
+                        ],
+                        message: { runs: [{ text: 'Halo semua! ' }, { emoji: { emojiId: '🔥', isCustomEmoji: false } }] },
+                        timestampText: { simpleText: '0:12' },
+                      },
+                    },
+                  },
+                },
+              ],
+            },
+          },
+          {
+            replayChatItemAction: {
+              videoOffsetTimeMsec: '45000',
+              actions: [
+                {
+                  addChatItemAction: {
+                    item: {
+                      liveChatPaidMessageRenderer: {
+                        id: 'msg-2',
+                        authorName: { simpleText: 'SupporterOne' },
+                        purchaseAmountText: { simpleText: 'Rp50.000' },
+                        headerBackgroundColor: 4294951175,
+                        message: { runs: [{ text: 'Semangat live-nya!' }] },
+                      },
+                    },
+                  },
+                },
+              ],
+            },
+          },
+          {
+            replayChatItemAction: {
+              videoOffsetTimeMsec: '90000',
+              actions: [
+                {
+                  addChatItemAction: {
+                    item: {
+                      liveChatMembershipItemRenderer: {
+                        id: 'msg-3',
+                        authorName: { simpleText: 'NewMember' },
+                        headerSubtext: { simpleText: 'Welcome to Membership!' },
+                      },
+                    },
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    },
+  };
+
+  const page = parseLiveChatReplayPayload(replayFixture, true);
+  assert.equal(page.available, true);
+  assert.equal(page.isReplay, true);
+  assert.equal(page.continuation, 'NEXT_REPLAY_TOKEN_2');
+  assert.equal(page.seekContinuation, 'SEEK_REPLAY_TOKEN');
+  assert.equal(page.lastOffsetMs, 90_000);
+  assert.equal(page.messages.length, 3);
+  assert.equal(page.messages[0].badges.includes('moderator'), true);
+  assert.equal(page.messages[0].message, 'Halo semua! 🔥');
+  assert.equal(page.messages[1].kind, 'superchat');
+  assert.equal(page.messages[1].amountText, 'Rp50.000');
+  assert.equal(page.messages[2].kind, 'membership');
+
+  // Verify binary-search playback sync window
+  assert.equal(getVisibleReplayMessages(page.messages, 10_000).length, 0);
+  assert.equal(getVisibleReplayMessages(page.messages, 12_000).length, 1);
+  assert.equal(getVisibleReplayMessages(page.messages, 50_000).length, 2);
+  assert.equal(getVisibleReplayMessages(page.messages, 95_000).length, 3);
+
+  // Verify deduplicating merge
+  const merged = mergeLiveChatMessages(page.messages, [page.messages[0]]);
+  assert.equal(merged.length, 3);
 });

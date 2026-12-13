@@ -38,6 +38,7 @@ import { YouTubePlayer } from './YouTubePlayer';
 import { TranscriptPanel } from './TranscriptPanel';
 import { VideoNotesPanel } from './VideoNotesPanel';
 import { SleepTimerControl } from './SleepTimerControl';
+import { LiveChatReplayPanel } from './LiveChatReplayPanel';
 import { SleepTimerState } from '@/lib/sleep-timer';
 import { Video } from '@/types';
 import { useDeArrow } from '@/hooks/useDeArrow';
@@ -1311,8 +1312,19 @@ export const WatchPage: React.FC = () => {
           />
         </div>
 
-        {/* RIGHT SIDEBAR: Playback Queue + Up Next / Related Videos */}
+        {/* RIGHT SIDEBAR: Live Chat Replay + Playback Queue + Up Next / Related Videos */}
         <div className="w-full lg:w-96 shrink-0 space-y-4">
+          {/* Authentic YouTube Live Chat Replay (auto-hides on non-live videos) */}
+          <LiveChatReplayPanel
+            key={`livechat-${activeVideo.youtubeId}`}
+            youtubeId={activeVideo.youtubeId}
+            currentTime={playerCurrentTime}
+            onSeekTo={(secs) => {
+              dispatchPlayerCommand('seek-to', secs);
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+          />
+
           {/* Up Next Playback Queue Panel */}
           {queuedVideos.length > 0 && (
             <Surface
