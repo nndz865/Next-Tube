@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { Loader2 } from 'lucide-react';
 import { Navbar } from '@/components/Navbar/Navbar';
@@ -71,6 +71,10 @@ const LoginModal = dynamic(
   () => import('@/components/Auth/LoginModal').then((m) => m.LoginModal),
   { ssr: false }
 );
+const CommandPalette = dynamic(
+  () => import('@/components/CommandPalette/CommandPalette').then((m) => m.CommandPalette),
+  { ssr: false }
+);
 
 export default function Home() {
   const {
@@ -86,6 +90,25 @@ export default function Home() {
     isLoginModalOpen,
     playlistModalVideo,
   } = useApp();
+
+  const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
+
+  // Global Ctrl+K / Cmd+K and custom event trigger for Command Palette
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setIsCommandPaletteOpen((prev) => !prev);
+      }
+    };
+    const handleCustomOpen = () => setIsCommandPaletteOpen(true);
+    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('nexttube-open-command-palette', handleCustomOpen);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('nexttube-open-command-palette', handleCustomOpen);
+    };
+  }, []);
 
   const handleReturnHome = () => {
     setSearchQuery('');
@@ -231,6 +254,9 @@ export default function Home() {
       {isUploadModalOpen && <UploadModal />}
       {shareModalVideo && <ShareModal />}
       {isLoginModalOpen && <LoginModal />}
+      {isCommandPaletteOpen && (
+        <CommandPalette onClose={() => setIsCommandPaletteOpen(false)} />
+      )}
     </div>
   );
 }

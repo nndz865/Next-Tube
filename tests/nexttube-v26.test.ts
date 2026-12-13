@@ -45,6 +45,18 @@ import {
   isEncryptedBackupPayload,
 } from '@/lib/crypto-backup';
 import {
+  createVideoNote,
+  exportNotesToMarkdown,
+  formatNoteTimestamp,
+  sortVideoNotes,
+} from '@/lib/video-notes';
+import {
+  computeSleepTimerEnd,
+  extendSleepTimerEnd,
+  formatRemainingTime,
+  isSleepTimerExpired,
+} from '@/lib/sleep-timer';
+import {
   encodeYouTubeSearchSp,
   parseInnerTubeCommentsPayload,
   parseInnerTubeChannelPlaylistsPayload,
@@ -1114,4 +1126,37 @@ test('E2EE Device Sync compresses, encrypts, decrypts, and generates valid ISO Q
     assert.equal(qrV7.modules[22][5], false);
     assert.equal(qrV7.modules[22][4], true);
   }
+});
+
+test('Timestamped video notes sort chronologically and export clickable YouTube Markdown', () => {
+  assert.equal(formatNoteTimestamp(0), '0:00');
+  assert.equal(formatNoteTimestamp(125), '2:05');
+  assert.equal(formatNoteTimestamp(3665), '1:01:05');
+
+  const n1 = createVideoNote('yt-abc12345678', 180, 'Second point', 1000);
+  const n2 = createVideoNote('yt-abc12345678', 45, 'Intro takeaway', 2000);
+  const sorted = sortVideoNotes([n1, n2]);
+  assert.equal(sorted[0].timestamp, 45);
+  assert.equal(sorted[1].timestamp, 180);
+
+  const md = exportNotesToMarkdown('System Design Deep Dive', 'abc12345678', sorted);
+  assert.ok(md.includes('# System Design Deep Dive'));
+  assert.ok(md.includes('[0:45](https://www.youtube.com/watch?v=abc12345678&t=45s)'));
+  assert.ok(md.includes('[3:00](https://www.youtube.com/watch?v=abc12345678&t=180s)'));
+  assert.throws(() => createVideoNote('yt-abc12345678', 10, '   '));
+});
+
+test('Sleep timer helpers compute expiry, extend safely, and format remaining countdown', () => {
+  const base = 1_700_000_000_000;
+  const end15 = computeSleepTimerEnd(15, base);
+  assert.equal(end15, base + 15 * 60 * 1000);
+  assert.equal(isSleepTimerExpired(end15, base + 1000), false);
+  assert.equal(isSleepTimerExpired(end15, end15), true);
+
+  const extended = extendSleepTimerEnd(end15, 5, base + 60_000);
+  assert.equal(extended, end15 + 5 * 60 * 1000);
+
+  assert.equal(formatRemainingTime(0), '00:00');
+  assert.equal(formatRemainingTime(65_000), '01:05');
+  assert.equal(formatRemainingTime(3_665_000), '1:01:05');
 });

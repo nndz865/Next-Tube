@@ -36,6 +36,9 @@ import { useLanguage } from '@/context/LanguageContext';
 import { CommentSection } from './CommentSection';
 import { YouTubePlayer } from './YouTubePlayer';
 import { TranscriptPanel } from './TranscriptPanel';
+import { VideoNotesPanel } from './VideoNotesPanel';
+import { SleepTimerControl } from './SleepTimerControl';
+import { SleepTimerState } from '@/lib/sleep-timer';
 import { Video } from '@/types';
 import { useDeArrow } from '@/hooks/useDeArrow';
 import { useMediaSession } from '@/hooks/useMediaSession';
@@ -237,8 +240,17 @@ export const WatchPage: React.FC = () => {
     clearQueue,
     consumeNextInQueue,
   } = useApp();
-  const { isPlayerPlaying, playerCurrentTime, playerDuration } = usePlayerPlayback();
+  const {
+    isPlayerPlaying,
+    playerCurrentTime,
+    playerDuration,
+    setIsPlayerPlaying,
+    livePlayerTimeRef,
+  } = usePlayerPlayback();
   const { t } = useLanguage();
+
+  const [sleepTimer, setSleepTimer] = useState<SleepTimerState>({ mode: 'off', endsAt: null });
+  const [sleepExpiredNotice, setSleepExpiredNotice] = useState(false);
 
   const { title: watchVideoTitle } = useDeArrow(activeVideo);
   const [isDescExpanded, setIsDescExpanded] = useState(false);
@@ -713,7 +725,18 @@ export const WatchPage: React.FC = () => {
     playVideoById(video.id, video);
   };
 
+  const handleSleepTimerExpired = () => {
+    dispatchPlayerCommand('pause');
+    setIsPlayerPlaying(false);
+    setSleepExpiredNotice(true);
+  };
+
   const handleVideoEnded = () => {
+    if (sleepTimer.mode === 'end-of-video') {
+      setSleepTimer({ mode: 'off', endsAt: null });
+      handleSleepTimerExpired();
+      return;
+    }
     if (queueVideoIds.length > 0) {
       consumeNextInQueue();
       return;
@@ -731,7 +754,7 @@ export const WatchPage: React.FC = () => {
         onTouchStart={handleTopDragStart}
         onTouchMove={handleTopDragMove}
         onTouchEnd={handleTopDragEnd}
-        className="flex items-center justify-between py-2 px-3 mb-2 text-gray-600 dark:text-gray-400 select-none bg-gray-100/70 dark:bg-[#1c1c1c]/80 backdrop-blur-md rounded-2xl border border-gray-200/60 dark:border-[#2b2b2b] transition-all"
+        className="relative z-30 flex items-center justify-between py-2 px-3 mb-2 text-gray-600 dark:text-gray-400 select-none bg-gray-100/70 dark:bg-[#1c1c1c]/80 backdrop-blur-md rounded-2xl border border-gray-200/60 dark:border-[#2b2b2b] transition-all"
         style={{
           transform: isDraggingDown ? `translateY(${Math.min(dragOffsetY, 80)}px)` : 'none',
           boxShadow: isDraggingDown ? '0 10px 25px -5px rgba(0,0,0,0.3)' : 'none',
@@ -764,6 +787,15 @@ export const WatchPage: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-2">
+          <SleepTimerControl
+            timerState={sleepTimer}
+            onChange={(next) => {
+              setSleepExpiredNotice(false);
+              setSleepTimer(next);
+            }}
+            onTimerExpired={handleSleepTimerExpired}
+          />
+
           <button
             id="watch-theater-mode-btn"
             type="button"
@@ -790,6 +822,24 @@ export const WatchPage: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {sleepExpiredNotice && (
+        <div
+          id="watch-sleep-expired-banner"
+          role="status"
+          className="mb-3 px-4 py-2.5 rounded-2xl accent-soft-bg border accent-border flex items-center justify-between gap-2 text-xs font-semibold text-gray-900 dark:text-white"
+        >
+          <span>{t('sleep.expiredNotice')}</span>
+          <button
+            type="button"
+            onClick={() => setSleepExpiredNotice(false)}
+            className="p-1 rounded-lg hover:bg-black/10 dark:hover:bg-white/10 cursor-pointer"
+            aria-label="Dismiss sleep timer notice"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* Single Persistent Player Container — toggles Theater/Standard via CSS so playback never resets */}
       <div
@@ -1106,6 +1156,20 @@ export const WatchPage: React.FC = () => {
             youtubeId={activeVideo.youtubeId}
             currentTime={playerCurrentTime}
             onSeekTo={(secs) => {
+              dispatchPlayerCommand('seek-to', secs);
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+          />
+
+          {/* Local-First Timestamped Video Notes */}
+          <VideoNotesPanel
+            key={`notes-${activeVideo.id}`}
+            videoId={activeVideo.id}
+            youtubeId={activeVideo.youtubeId}
+            videoTitle={displayVideoTitle}
+            currentTime={playerCurrentTime}
+            getLiveTime={() => livePlayerTimeRef.current}
+            onSeek={(secs) => {
               dispatchPlayerCommand('seek-to', secs);
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}

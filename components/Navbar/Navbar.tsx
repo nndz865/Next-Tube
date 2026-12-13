@@ -946,6 +946,19 @@ export const Navbar: React.FC = () => {
           )}
         </div>
 
+        {/* Command Palette Trigger (Ctrl+K) */}
+        <button
+          id="navbar-command-palette-btn"
+          type="button"
+          onClick={() => window.dispatchEvent(new CustomEvent('nexttube-open-command-palette'))}
+          title={t('cmd.buttonTitle')}
+          aria-label={t('cmd.buttonTitle')}
+          className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-[var(--bg-secondary)] hover:bg-[var(--bg-hover)] border border-[var(--border-default)] text-gray-600 dark:text-gray-300 transition-colors cursor-pointer text-[11px] font-semibold"
+        >
+          <Search className="w-3.5 h-3.5" />
+          <kbd className="font-mono text-[10px]">Ctrl K</kbd>
+        </button>
+
         {/* Language Toggle (ID / EN) */}
         <button
           id="navbar-language-toggle-btn"

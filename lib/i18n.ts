@@ -153,6 +153,41 @@ export const TRANSLATIONS = {
     'shorts.loading': 'Memuat...',
     'shorts.comments': 'Komentar',
     'shorts.dislike': 'Tidak suka',
+
+    // Sleep Timer
+    'sleep.label': 'Timer Tidur',
+    'sleep.title': 'Timer Tidur (Sleep Timer)',
+    'sleep.minutes': '{min} menit',
+    'sleep.endOfVideo': 'Akhir video ini',
+    'sleep.extend5m': '+5 mnt',
+    'sleep.cancel': 'Batalkan Timer',
+    'sleep.expiredNotice': 'Timer tidur selesai — pemutaran dijeda secara otomatis.',
+
+    // Video Notes
+    'notes.title': 'Catatan Video (Timestamp)',
+    'notes.placeholder': 'Tulis catatan pada detik saat ini...',
+    'notes.addAt': 'Simpan di {time}',
+    'notes.empty': 'Belum ada catatan untuk video ini. Tambahkan catatan bertanda waktu untuk belajar atau menandai momen penting.',
+    'notes.exportMd': 'Ekspor .md',
+    'notes.delete': 'Hapus catatan',
+    'notes.edit': 'Edit catatan',
+    'notes.save': 'Simpan',
+    'notes.cancel': 'Batal',
+    'notes.count': '{count} catatan',
+
+    // Command Palette
+    'cmd.placeholder': 'Ketik perintah, halaman, playlist, atau cari YouTube...',
+    'cmd.buttonTitle': 'Buka Command Palette (Ctrl+K)',
+    'cmd.navigation': 'Navigasi',
+    'cmd.quickActions': 'Aksi Cepat',
+    'cmd.playlists': 'Playlist Lokal',
+    'cmd.recentSearches': 'Pencarian Terakhir',
+    'cmd.toggleTheme': 'Ganti Mode Gelap / Terang',
+    'cmd.toggleLanguage': 'Ganti Bahasa (ID / EN)',
+    'cmd.openShortcuts': 'Lihat Pintasan Keyboard (?)',
+    'cmd.searchYouTube': 'Cari "{query}" di YouTube',
+    'cmd.noResults': 'Tidak ada perintah yang cocok.',
+    'cmd.hintKeys': '↑↓ pilih • Enter buka • Esc tutup',
   },
   en: {
     // Navigation & Chrome
@@ -303,6 +338,41 @@ export const TRANSLATIONS = {
     'shorts.loading': 'Loading...',
     'shorts.comments': 'Comments',
     'shorts.dislike': 'Dislike',
+
+    // Sleep Timer
+    'sleep.label': 'Sleep Timer',
+    'sleep.title': 'Sleep Timer',
+    'sleep.minutes': '{min} minutes',
+    'sleep.endOfVideo': 'End of current video',
+    'sleep.extend5m': '+5m',
+    'sleep.cancel': 'Cancel Timer',
+    'sleep.expiredNotice': 'Sleep timer finished — playback paused automatically.',
+
+    // Video Notes
+    'notes.title': 'Timestamped Notes',
+    'notes.placeholder': 'Write a note at the current timestamp...',
+    'notes.addAt': 'Save at {time}',
+    'notes.empty': 'No notes for this video yet. Add timestamped notes to bookmark key moments or study points.',
+    'notes.exportMd': 'Export .md',
+    'notes.delete': 'Delete note',
+    'notes.edit': 'Edit note',
+    'notes.save': 'Save',
+    'notes.cancel': 'Cancel',
+    'notes.count': '{count} notes',
+
+    // Command Palette
+    'cmd.placeholder': 'Type a command, view, playlist, or search YouTube...',
+    'cmd.buttonTitle': 'Open Command Palette (Ctrl+K)',
+    'cmd.navigation': 'Navigation',
+    'cmd.quickActions': 'Quick Actions',
+    'cmd.playlists': 'Local Playlists',
+    'cmd.recentSearches': 'Recent Searches',
+    'cmd.toggleTheme': 'Toggle Dark / Light Mode',
+    'cmd.toggleLanguage': 'Switch Language (ID / EN)',
+    'cmd.openShortcuts': 'View Keyboard Shortcuts (?)',
+    'cmd.searchYouTube': 'Search "{query}" on YouTube',
+    'cmd.noResults': 'No matching commands found.',
+    'cmd.hintKeys': '↑↓ navigate • Enter select • Esc close',
   },
 } as const;
 
