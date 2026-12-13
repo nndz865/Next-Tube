@@ -31,6 +31,8 @@ import {
 } from './PersonalizedShelves';
 import { useApp } from '@/context/AppContext';
 import { useLanguage } from '@/context/LanguageContext';
+import { useContentFilter } from '@/hooks/useContentFilter';
+import { filterBlockedVideos } from '@/lib/content-filter';
 import { DurationFilter, LibrarySortOption, Video } from '@/types';
 import { filterFreshVideos } from '@/lib/video-freshness';
 import { sortAndFilterVideos } from '@/lib/library';
@@ -76,6 +78,7 @@ export const VideoGrid: React.FC<VideoGridProps> = ({
     personalization,
   } = useApp();
   const { t } = useLanguage();
+  const { contentFilter } = useContentFilter();
 
   const [directUrlInput, setDirectUrlInput] = useState<string>('');
   const [isDirectLoading, setIsDirectLoading] = useState<boolean>(false);
@@ -351,6 +354,14 @@ export const VideoGrid: React.FC<VideoGridProps> = ({
     }
   }
 
+  // Apply local keyword/channel content blocker on discovery views (Home, Trending, Search)
+  let hiddenByFilterCount = 0;
+  if (currentView === 'home' || currentView === 'trending' || isSearchActive) {
+    const filteredResult = filterBlockedVideos(displayedVideos, contentFilter);
+    displayedVideos = filteredResult.visible;
+    hiddenByFilterCount = filteredResult.hiddenCount;
+  }
+
   // Apply interactive sort & filter controls on search, history, watchLater, liked, trending views
   if (supportsSortFilter) {
     displayedVideos = sortAndFilterVideos(displayedVideos, {
@@ -595,6 +606,17 @@ export const VideoGrid: React.FC<VideoGridProps> = ({
         </div>
       )}
 
+      {/* Content Filter Hidden Notice */}
+      {hiddenByFilterCount > 0 && (
+        <div
+          id="feed-content-filter-badge"
+          className="mb-3 inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[var(--bg-secondary)] border border-[var(--border-default)] text-[11px] font-medium text-gray-500 dark:text-gray-400"
+        >
+          <Filter className="w-3 h-3 accent-text" />
+          <span>{t('filter.hiddenBadge', { count: hiddenByFilterCount })}</span>
+        </div>
+      )}
+
       {/* Videos Grid or Skeleton Loading State */}
       {shouldShowLoading ? (
         <div
@@ -621,7 +643,7 @@ export const VideoGrid: React.FC<VideoGridProps> = ({
                     case 'subscribedHighlights':
                       return <SubscribedHighlightsShelf key="home-sec-subs" />;
                     case 'shorts':
-                      return shorts && shorts.length > 0 ? (
+                      return !contentFilter.hideShortsFromHome && shorts && shorts.length > 0 ? (
                         <ShortsShelf key="home-sec-shorts" shorts={shorts} />
                       ) : null;
                     case 'trendingFeed':

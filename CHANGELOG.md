@@ -2,6 +2,13 @@
 
 All notable changes to NextTube are documented in this file.
 
+## [2.11.0] — Content Blocker, Watch Focus Mode & Global Video Notes Hub
+### New Features
+- **Keyword Blocker & Content Filter (`lib/content-filter.ts`, `hooks/useContentFilter.ts`)**: Locally block videos matching custom keywords (anti-spoiler / anti-clickbait) or muted channels across Home, Trending, and Search, plus an option to hide the Shorts shelf on Home (`Settings → General`).
+- **Watch Focus Mode (`WatchPage`)**: 1-click distraction-free study/cinema mode (`#watch-focus-mode-btn`, persisted locally) that hides the right recommendation sidebar, channel video grid, and comments while keeping Player, Chapters, Transcript, and Timestamped Notes centered.
+- **Global Saved Notes Hub (`WatchStatsPanel`)**: View all timestamped video notes saved across videos inside `Library → Watch Insights` and jump directly to any video.
+- **Expanded Verification**: `27/27` unit tests and `9/9` Playwright Chromium E2E browser tests.
+
 ## [2.10.0] — A-B Segment Loop, Local Watch Insights & Live Chat Filter
 ### New Features
 - **A-B Segment Loop (`ABLoopControl`, `lib/ab-loop.ts`)**: Mark Point A and Point B directly on `WatchPage` to repeat any video segment seamlessly with cooldown-guarded seek-back in `YouTubePlayer`.

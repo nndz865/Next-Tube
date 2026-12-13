@@ -37,6 +37,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
 import { useLanguage } from '@/context/LanguageContext';
+import { useContentFilter } from '@/hooks/useContentFilter';
 import { DeviceSyncModal } from '@/components/Library/DeviceSyncModal';
 import { CATEGORY_LABELS } from '@/lib/sponsorblock';
 import {
@@ -143,6 +144,15 @@ export const SettingsView: React.FC = () => {
     importSubscriptions,
   } = useApp();
   const { locale, setLocale, t } = useLanguage();
+  const {
+    contentFilter,
+    updateContentFilter,
+    addBlockedKeyword,
+    removeBlockedKeyword,
+    resetContentFilter,
+  } = useContentFilter();
+
+  const [newBlockKeyword, setNewBlockKeyword] = useState('');
 
   const [activeSection, setActiveSection] = useState<SettingsSection>('main');
   const [isDeviceSyncOpen, setIsDeviceSyncOpen] = useState(false);
@@ -502,6 +512,114 @@ export const SettingsView: React.FC = () => {
                   }`}
                 >
                   English (EN)
+                </button>
+              </div>
+            </div>
+
+            {/* Keyword Blocker & Content Filter */}
+            <div
+              id="settings-content-filter-card"
+              className="p-4 rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-default)] space-y-3.5"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-start gap-3">
+                  <div className="w-9 h-9 rounded-xl bg-red-500/10 text-red-500 flex items-center justify-center shrink-0">
+                    <Shield className="w-4.5 h-4.5" />
+                  </div>
+                  <div>
+                    <h4 className="text-sm font-bold text-gray-900 dark:text-white">
+                      {t('filter.title')}
+                    </h4>
+                    <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                      {t('filter.desc')}
+                    </p>
+                  </div>
+                </div>
+                {(contentFilter.blockedKeywords.length > 0 || contentFilter.hideShortsFromHome) && (
+                  <button
+                    type="button"
+                    onClick={resetContentFilter}
+                    className="text-[11px] font-semibold text-red-600 dark:text-red-400 hover:underline shrink-0 cursor-pointer"
+                  >
+                    {t('filter.reset')}
+                  </button>
+                )}
+              </div>
+
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!newBlockKeyword.trim()) return;
+                  addBlockedKeyword(newBlockKeyword);
+                  setNewBlockKeyword('');
+                }}
+                className="flex gap-2"
+              >
+                <input
+                  id="content-filter-keyword-input"
+                  type="text"
+                  value={newBlockKeyword}
+                  onChange={(e) => setNewBlockKeyword(e.target.value)}
+                  placeholder={t('filter.placeholder')}
+                  maxLength={64}
+                  className="flex-1 px-3 py-2 text-xs rounded-xl bg-[var(--bg-main)] border border-[var(--border-default)] text-gray-900 dark:text-white placeholder-gray-400 focus:outline-none focus:border-[var(--accent)]"
+                />
+                <button
+                  id="content-filter-add-btn"
+                  type="submit"
+                  disabled={!newBlockKeyword.trim()}
+                  className="px-3.5 py-2 rounded-xl accent-bg text-white text-xs font-semibold disabled:opacity-50 cursor-pointer shrink-0"
+                >
+                  {t('filter.addBtn')}
+                </button>
+              </form>
+
+              {contentFilter.blockedKeywords.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {contentFilter.blockedKeywords.map((kw) => (
+                    <span
+                      key={kw}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-[var(--bg-main)] border border-[var(--border-default)] text-gray-800 dark:text-gray-200"
+                    >
+                      <span>{kw}</span>
+                      <button
+                        type="button"
+                        onClick={() => removeBlockedKeyword(kw)}
+                        aria-label={`Remove ${kw}`}
+                        className="text-gray-400 hover:text-red-500 cursor-pointer"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              <div className="flex items-center justify-between pt-2 border-t border-[var(--border-default)]">
+                <span className="text-xs font-semibold text-gray-800 dark:text-gray-200">
+                  {t('filter.hideShorts')}
+                </span>
+                <button
+                  id="content-filter-hide-shorts-switch"
+                  type="button"
+                  role="switch"
+                  aria-checked={contentFilter.hideShortsFromHome}
+                  onClick={() =>
+                    updateContentFilter({
+                      hideShortsFromHome: !contentFilter.hideShortsFromHome,
+                    })
+                  }
+                  className={`w-11 h-6 rounded-full transition-colors relative cursor-pointer ${
+                    contentFilter.hideShortsFromHome
+                      ? 'accent-bg'
+                      : 'bg-gray-300 dark:bg-[#3a3a3a]'
+                  }`}
+                >
+                  <div
+                    className={`w-4.5 h-4.5 rounded-full bg-white shadow-md transition-transform absolute top-0.75 ${
+                      contentFilter.hideShortsFromHome ? 'right-1' : 'left-1'
+                    }`}
+                  />
                 </button>
               </div>
             </div>

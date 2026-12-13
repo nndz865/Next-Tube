@@ -29,6 +29,7 @@ import {
   Trash2,
   X,
   Tv,
+  Focus,
 } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
 import { usePlayerPlayback } from '@/context/PlayerPlaybackContext';
@@ -255,6 +256,24 @@ export const WatchPage: React.FC = () => {
   const [sleepTimer, setSleepTimer] = useState<SleepTimerState>({ mode: 'off', endsAt: null });
   const [sleepExpiredNotice, setSleepExpiredNotice] = useState(false);
   const [abLoop, setAbLoop] = useState<ABLoopState>(EMPTY_AB_LOOP);
+  const [isFocusMode, setIsFocusMode] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return window.localStorage.getItem('nexttube_focus_mode') === '1';
+    } catch {
+      return false;
+    }
+  });
+
+  const toggleFocusMode = () => {
+    setIsFocusMode((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('nexttube_focus_mode', next ? '1' : '0');
+      } catch {}
+      return next;
+    });
+  };
 
   const { title: watchVideoTitle } = useDeArrow(activeVideo);
   const [isDescExpanded, setIsDescExpanded] = useState(false);
@@ -807,6 +826,22 @@ export const WatchPage: React.FC = () => {
           />
 
           <button
+            id="watch-focus-mode-btn"
+            type="button"
+            onClick={toggleFocusMode}
+            title={t('focus.title')}
+            aria-pressed={isFocusMode}
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold border transition-colors cursor-pointer ${
+              isFocusMode
+                ? 'accent-soft-bg accent-text accent-border'
+                : 'bg-[var(--bg-main)] hover:bg-[var(--bg-hover)] text-gray-700 dark:text-gray-200 border-[var(--border-default)]'
+            }`}
+          >
+            <Focus className="w-3.5 h-3.5" />
+            <span>{isFocusMode ? t('focus.active') : t('focus.label')}</span>
+          </button>
+
+          <button
             id="watch-theater-mode-btn"
             type="button"
             onClick={toggleTheaterMode}
@@ -851,16 +886,16 @@ export const WatchPage: React.FC = () => {
         </div>
       )}
 
-      {/* Single Persistent Player Container — toggles Theater/Standard via CSS so playback never resets */}
+      {/* Single Persistent Player Container — toggles Theater/Standard/Focus via CSS so playback never resets */}
       <div
         className={
-          isTheaterMode
+          isTheaterMode || isFocusMode
             ? 'flex flex-col gap-6'
             : 'flex flex-col lg:flex-row gap-6'
         }
       >
         {/* MAIN COLUMN: Video Player & Details */}
-        <div className="flex-1 min-w-0">
+        <div className={isFocusMode ? 'flex-1 min-w-0 max-w-5xl mx-auto w-full' : 'flex-1 min-w-0'}>
           <div className={isTheaterMode ? 'w-full max-w-[1600px] mx-auto mb-2' : 'w-full'}>
             <YouTubePlayer
               key={activeVideo.id}
@@ -1186,8 +1221,8 @@ export const WatchPage: React.FC = () => {
             }}
           />
 
-          {/* All Authentic Videos from This YouTube Account */}
-          {(isLoadingChannelUploads || activeChannelVideos.length > 0) && (
+          {/* All Authentic Videos from This YouTube Account (hidden in Focus Mode) */}
+          {!isFocusMode && (isLoadingChannelUploads || activeChannelVideos.length > 0) && (
             <Surface
               id="watch-channel-all-videos-section"
               className="mt-5 p-4 space-y-4"
@@ -1310,20 +1345,23 @@ export const WatchPage: React.FC = () => {
             </Surface>
           )}
 
-          {/* Comments Section Component */}
-          <CommentSection
-            videoId={activeVideo.id}
-            youtubeId={activeVideo.youtubeId}
-            commentsCount={activeVideo.commentsCount}
-            onSeekSeconds={(secs) => {
-              dispatchPlayerCommand('seek-to', secs);
-              window.scrollTo({ top: 0, behavior: 'smooth' });
-            }}
-          />
+          {/* Comments Section Component (hidden in Focus Mode) */}
+          {!isFocusMode && (
+            <CommentSection
+              videoId={activeVideo.id}
+              youtubeId={activeVideo.youtubeId}
+              commentsCount={activeVideo.commentsCount}
+              onSeekSeconds={(secs) => {
+                dispatchPlayerCommand('seek-to', secs);
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+            />
+          )}
         </div>
 
-        {/* RIGHT SIDEBAR: Live Chat Replay + Playback Queue + Up Next / Related Videos */}
-        <div className="w-full lg:w-96 shrink-0 space-y-4">
+        {/* RIGHT SIDEBAR: Live Chat Replay + Playback Queue + Up Next / Related Videos (hidden in Focus Mode) */}
+        {!isFocusMode && (
+        <div id="watch-right-sidebar" className="w-full lg:w-96 shrink-0 space-y-4">
           {/* Authentic YouTube Live Chat Replay (auto-hides on non-live videos) */}
           <LiveChatReplayPanel
             key={`livechat-${activeVideo.youtubeId}`}
@@ -1470,6 +1508,7 @@ export const WatchPage: React.FC = () => {
             ))}
           </div>
         </div>
+        )}
       </div>
     </div>
   );

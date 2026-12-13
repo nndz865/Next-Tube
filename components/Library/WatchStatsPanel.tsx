@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo } from 'react';
+import React, { useMemo, useState, useEffect } from 'react';
 import {
   BarChart3,
   Clock,
@@ -10,6 +10,7 @@ import {
   ShieldCheck,
   Tv,
   Tag,
+  StickyNote,
 } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
 import { useLanguage } from '@/context/LanguageContext';
@@ -18,6 +19,11 @@ import {
   formatWatchHours,
   formatWatchHoursEn,
 } from '@/lib/watch-stats';
+import {
+  formatNoteTimestamp,
+  loadAllVideoNotes,
+  VideoNote,
+} from '@/lib/video-notes';
 
 export const WatchStatsPanel: React.FC = () => {
   const {
@@ -28,8 +34,27 @@ export const WatchStatsPanel: React.FC = () => {
     playlists,
     savedVideosMap,
     watchProgressMap,
+    playVideoById,
   } = useApp();
   const { locale, t } = useLanguage();
+  const [allNotes, setAllNotes] = useState<VideoNote[]>([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    loadAllVideoNotes()
+      .then((map) => {
+        if (cancelled) return;
+        const flat = Object.values(map)
+          .flat()
+          .sort((a, b) => b.updatedAt - a.updatedAt)
+          .slice(0, 20);
+        setAllNotes(flat);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const insights = useMemo(
     () =>
@@ -186,6 +211,51 @@ export const WatchStatsPanel: React.FC = () => {
                 ))}
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* Global Saved Timestamped Video Notes */}
+      {allNotes.length > 0 && (
+        <div
+          id="library-all-notes-section"
+          className="p-4 rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-default)] space-y-3"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-sm font-bold text-gray-900 dark:text-white flex items-center gap-2">
+              <StickyNote className="w-4 h-4 text-amber-500" />
+              <span>{t('insights.allNotesTitle')}</span>
+            </h3>
+            <span className="text-[11px] font-semibold text-gray-500 dark:text-gray-400">
+              {t('insights.notesCount', { count: allNotes.length })}
+            </span>
+          </div>
+          <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
+            {allNotes.map((note) => {
+              const vid = savedVideosMap[note.videoId];
+              return (
+                <button
+                  key={note.id}
+                  type="button"
+                  onClick={() => playVideoById(note.videoId, vid)}
+                  className="w-full text-left p-2.5 rounded-xl bg-[var(--bg-main)] border border-[var(--border-default)] hover:border-[var(--accent)] transition-colors flex items-start gap-2.5 cursor-pointer"
+                >
+                  <span className="px-2 py-0.5 rounded-md accent-soft-bg accent-text font-mono text-[11px] font-bold tabular-nums shrink-0 mt-0.5">
+                    {formatNoteTimestamp(note.timestamp)}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    {vid && (
+                      <p className="text-[11px] font-semibold text-gray-500 dark:text-gray-400 truncate">
+                        {vid.title}
+                      </p>
+                    )}
+                    <p className="text-xs text-gray-900 dark:text-white leading-snug line-clamp-2">
+                      {note.text}
+                    </p>
+                  </div>
+                </button>
+              );
+            })}
           </div>
         </div>
       )}
