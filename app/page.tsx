@@ -127,9 +127,9 @@ export default function Home() {
   // Idle preload high-frequency view chunks so clicking a video, channel, or Shorts feels instant
   useEffect(() => {
     const preload = () => {
-      void import('@/components/Watch/WatchPage');
-      void import('@/components/Shorts/ShortsView');
-      void import('@/components/Channel/ChannelView');
+      void import('@/components/Watch/WatchPage').catch(() => {});
+      void import('@/components/Shorts/ShortsView').catch(() => {});
+      void import('@/components/Channel/ChannelView').catch(() => {});
     };
     const w = window as unknown as {
       requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
